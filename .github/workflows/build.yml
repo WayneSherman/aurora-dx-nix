@@ -1,11 +1,6 @@
 ---
 name: Build container image
 on:
-  pull_request:
-    branches:
-      - main
-  schedule:
-    - cron: '05 10 * * *'  # 10:05am UTC everyday
   push:
     branches:
       - main
@@ -23,23 +18,39 @@ concurrency:
 jobs:
   build_push:
     name: Build and push image
+    if: github.ref == 'refs/heads/main'
+    environment: image-publishing
     runs-on: ubuntu-26.04
 
     permissions:
       contents: read
       packages: write
-      id-token: write
 
     steps:
       # These stage versions are pinned by https://github.com/renovatebot/renovate
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Maximize build space
         uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
 
       - name: Install just
         uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 #v4.0.0
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          # be careful when upgrading major versions
+          cosign-release: 'v3.1.5'
+      - name: Verify pinned Aurora-DX base
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=$(awk '$1 == "FROM" && $2 ~ /^ghcr[.]io\/ublue-os\/aurora-dx:stable@sha256:/ {print $2}' Containerfile)
+          [[ "$base" =~ ^ghcr[.]io/ublue-os/aurora-dx:stable@sha256:[0-9a-f]{64}$ ]]
+          cosign verify --new-bundle-format=false --key keys/ublue-os.pub "$base" >/dev/null
 
       - name: Check Just Syntax
         shell: bash
@@ -142,23 +153,18 @@ jobs:
       # your project for others to consume. You will need to create a public and private key
       # using Cosign and save the private key as a repository secret in Github for this workflow
       # to consume. For more details, review the image signing section of the README.
-      - name: Install Cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        with:
-          # be careful when upgrading major versions
-          cosign-release: 'v3.1.5'
-
       - name: Sign container image
         id: sign-image
         if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
           COSIGN_EXPERIMENTAL: false
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
+          COSIGN_PASSWORD: ''
           DIGEST: ${{ steps.push-image.outputs.digest }}
         run: |
           # https://github.com/containers/container-libs/issues/388
           # https://github.com/coreos/rpm-ostree/issues/5509
           # use old bundle format, so we can use newer cosign 3.X.X instead of 2.X.X
           cosign sign -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY ${IMAGE_REGISTRY}/${IMAGE_NAME}@${DIGEST}
+          echo "BOOTSTRAP_PUBLISHED_DIGEST=${DIGEST}"
 
