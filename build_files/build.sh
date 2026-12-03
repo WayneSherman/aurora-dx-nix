@@ -8,6 +8,11 @@ cp -avf "/ctx/system_files"/. /
 dnf5 --repo=fedora,updates,updates-archive --setopt=gpgcheck=1 \
     --setopt='*.skip_if_unavailable=0' -y install nix nix-daemon
 dnf5 history info last
+
+if [[ -f /ctx/chatgpt-desktop.sh ]]; then
+    bash /ctx/chatgpt-desktop.sh
+fi
+
 printf 'Installed RPM inventory (NEVRA)\n'
 rpm -qa --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort
 /usr/bin/busybox sh -c 'true'
