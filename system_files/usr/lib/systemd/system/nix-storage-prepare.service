@@ -1,0 +1,14 @@
+[Unit]
+Description=Prepare the persistent Nix backing directory
+DefaultDependencies=no
+RequiresMountsFor=/var
+After=local-fs-pre.target
+Before=shutdown.target
+Conflicts=shutdown.target
+AssertPathIsSymbolicLink=!/var/nix
+AssertPathExists=|!/var/nix
+AssertPathIsDirectory=|/var/nix
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemd-tmpfiles --create /usr/share/aurora-dx-nix/nix-storage.conf

@@ -1,0 +1,129 @@
+# Fedora Nix integration
+
+## Build inputs
+
+The OS image installs Fedora's `nix` and `nix-daemon` RPMs at build-time.
+DNF resolves dependencies using the Fedora release, updates and updates-archive
+repositories with package signature verification enabled. Fedora release and
+updates use HTTPS metalinks for metadata validation. The archive uses Fedora's
+HTTPS endpoint. The build log records the DNF transaction with package origins
+and the full installed RPM inventory. Review differences in Nix, systemd, and
+SELinux inputs before signing a candidate.
+
+The authoring inspection used signed Aurora-DX `45.20261124.1` for Linux amd64
+at the digest pinned in the [Containerfile](../Containerfile). It resolved
+18 Fedora-signed packages without upgrades or removals. The table records the
+transaction by repository, version and architecture. Epoch is 0 unless shown.
+
+| Repository | Packages | Version and architecture |
+| --- | --- | --- |
+| `updates` | `nix`, `nix-core`, `nix-libs` | `2.35.6-1.fc45.x86_64` |
+| `updates` | `nix-daemon`, `nix-filesystem`, `nix-system`, `nix-legacy` | `2.35.6-1.fc45.noarch` |
+| `updates` | `busybox` | `1:1.38.0-1.fc45.x86_64` |
+| `updates` | `llhttp` | `9.4.4-1.fc45.x86_64` |
+| `fedora` | `boost-context`, `boost-iostreams`, `boost-random`, `boost-url` | `1.90.0-13.fc45.x86_64` |
+| `fedora` | `editline` | `1.17.1-17.fc45.x86_64` |
+| `fedora` | `gc` | `8.2.6-7.fc45.x86_64` |
+| `fedora` | `libcpuid` | `0.8.2-1.fc45.x86_64` |
+| `fedora` | `libgit2_1.9` | `1.9.7-3.fc45.x86_64` |
+| `fedora` | `lowdown-libs` | `2.0.2-4.fc45.x86_64` |
+
+BusyBox supplies Fedora Nix's sandbox shell at `/usr/bin/busybox`.
+The pinned base supplies systemd `262.1-1.fc45`, bootc `1.17.1-1.fc45`,
+policycoreutils and policycoreutils-python-utils `3.11-2.fc45`, and
+selinux-policy-targeted `45.24-1.fc45`.
+
+## Boot and storage
+
+`nix.mount` is wanted by `local-fs.target`. Its required early service waits
+for the filesystem serving `/var` and runs the scoped tmpfiles rules in
+`/usr/share/aurora-dx-nix/nix-storage.conf`. It creates an absent
+`/var/nix` or corrects the backing directory's ownership, mode and SELinux
+label. Path assertions reject files and symlinks, including dangling symlinks.
+The rules apply only to the backing directory itself. Treat incompatible or
+untrusted existing contents as a recovery case.
+
+The mount makes `/var/nix` available at `/nix` at boot. Fedora's sysusers and
+tmpfiles definitions provide the build accounts and required state parents.
+Nix initializes its store and database when needed. Both vendor activation
+units retain their path requirements and writability condition. Their
+drop-ins bind their lifecycle to `nix.mount`. Automatic activation uses
+`nix-daemon.socket`, and direct daemon starts use the same mount dependency.
+The RPM's seven-day cleanup applies to build scratch directories. Automatic
+store garbage collection is deferred.
+
+## Policy and account management
+
+The image supplies three configuration exceptions under `/etc`.
+
+| Path | Purpose |
+| --- | --- |
+| `/etc/nix/nix.conf` | Fedora's configuration with a required final include of `/usr/share/aurora-dx-nix/nix-policy.conf`. Fedora provides flakes, the Nix CLI, registry, and shell setup. The include restricts daemon access, disables sandbox fallback, and requires cache signatures. |
+| `/etc/systemd/system/*.wants/` | Offline systemd enablement links for the mount and socket. |
+| `/etc/selinux/targeted/` | Fedora's policy store and context outputs. The build applies an equivalence from the `/nix` alias to `/var/nix` with `semanage fcontext -N -a -e /var/nix /nix`. |
+
+On the pinned policy, the mapping resolves both names to `var_t` for the
+root, store, representative executable, database, and socket paths. The Nix
+and daemon executable contexts remain `bin_t`. The booted image must still
+demonstrate usable labels under SELinux enforcing, including the underlying
+unmounted `/nix`, the mounted aliases, and relabeling through both names.
+
+The daemon permits root and members of `nix-users`, with trusted status
+reserved for root. Sysusers defines `nix-users` as an empty system group
+with an allocated GID. Enrollment belongs to workstation configuration.
+During authorized enrollment, check `getent group nix-users`, `/etc/group`,
+and `/usr/lib/group` before changing membership. Preserve its numeric
+identity and verify access in a new login session. Reserve `nixbld` for
+the vendor build users. In offline inspection the RPM sysusers trigger
+allocated `nix-users` before the build accounts, so the build account IDs
+differed from a package-only transaction. Verify persistent ownership
+across deployments before using a Nix-enabled rollback.
+
+Before workstation bootstrap initializes a Nix environment, confirm that
+`/nix` is a writable mount and that its device and inode match `/var/nix`.
+Use the daemon explicitly for managed operations with `--store daemon`
+or `NIX_REMOTE=daemon`. Check the official cache and trusted key in the
+effective policy. Additional cache trust requires owner approval.
+
+## Activation recovery and rollback
+
+For late recovery on an installed Nix-enabled OS, quiesce builds before
+deactivating storage. Inspect `systemctl status nix.mount nix-daemon.socket`
+and the boot journal. After correcting the backing-storage issue, restore
+the mount and verify its identity and writability.
+
+```sh
+sudo systemctl start nix.mount &&
+  findmnt --mountpoint /nix -o TARGET,SOURCE,VFS-OPTIONS &&
+  stat -c '%d:%i %n' /nix /var/nix
+```
+
+After verifying that check, create the Nix parents using the vendor rules
+and start the socket. Then verify a connection as an authorized user.
+
+```sh
+sudo systemd-tmpfiles --create nix-filesystem.conf nix-daemon.conf &&
+  sudo systemctl start nix-daemon.socket
+nix store info --store daemon
+```
+
+A reboot is also a recovery option after correcting the underlying issue.
+Use an authorized recovery procedure if existing store data or labels need
+migration.
+
+Back up persistent data and retain a known-working deployment before testing
+updates. Use an approved signed digest, verify the bootc signature policy,
+and keep automatic OS updates controlled, including Aurora's `uupd.timer`.
+Use `bootc status` to confirm the deployments before invoking an authorized
+`bootc rollback` and reboot. Bootc rollback restores deployment-specific
+executables and `/etc`. Persistent `/var/nix` and `/var/home` carry forward.
+After an update or rollback, check the Nix include and effective daemon
+policy, SELinux equivalence, account IDs and authorization against the
+persistent store. Older deployments can restore group memberships that
+were subsequently revoked. Verify revocations and correct enrollment through
+authorized workstation configuration before relying on daemon access.
+
+The supported Nix downgrade range and the behavior of locally customized
+`/etc` across updates and rollback require VM acceptance. Confirm permissions,
+store and database compatibility, profile manifests, and GC roots before
+relying on any Nix-enabled rollback.

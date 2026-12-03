@@ -1,19 +1,20 @@
 # Aurora-DX Nix OS image
 
 Custom bootc OCI image based on Universal Blue Aurora-DX stable (Linux amd64).
-The initial baseline intentionally excludes Nix and other planned customizations.
+The [Nix integration](docs/nix-integration.md) describes native Fedora Nix,
+persistent storage, daemon access, and recovery.
 
-- Source: https://github.com/WayneSherman/aurora-dx-nix
-- Registry: `ghcr.io/waynesherman/aurora-dx-nix:latest`
-- Base: digest-pinned in `Containerfile`; verified against `keys/ublue-os.pub`.
-- Build: GitHub Actions using the unchanged inherited Justfile and native Podman publication.
-  Only main pushes and manual dispatch are enabled for the baseline.
-- The published digest is signed with Cosign. The public verification key is `cosign.pub`.
-  Configure bootc client signature policy before installation or updates; Secure Boot is separate.
-- This is a baseline, not an operational release stream. Do not use automatic updates yet.
-  Candidate promotion, automated build records, RPM inventory and PR validation are deferred.
+- Registry image `ghcr.io/waynesherman/aurora-dx-nix`
+- Base digest pinned in `Containerfile` and verified against `keys/ublue-os.pub`
+- Existing GitHub Actions publication uses the native Justfile, Podman, rechunking,
+  and Cosign from `main`. The public verification key is `cosign.pub`.
 
-Local development: `just check`, `just build`, `just ostree-rechunk`.
-Use disposable test systems for deployment and boot verification. Do not rebase the
-trusted development VM. Review and validate every candidate change before updating main.
-Never commit credentials or personal workstation configuration to this public repo.
+The published initial baseline predates Nix integration. Use immutable signed
+digests with a bootc signature policy and obtain approval before deploying
+candidate images or enabling operational updates. Secure Boot has its own
+verification path.
+
+Use `just check` and `just lint` for source review. Deploy and verify approved
+candidate digests in disposable test systems. Keep the trusted development VM
+on stock Aurora-DX and personal workstation configuration and credentials
+outside this repository.
