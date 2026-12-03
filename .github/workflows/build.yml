@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - test-image
     paths-ignore:
       - '**/README.md'
   workflow_dispatch:
@@ -12,13 +13,15 @@ env:
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # do not edit
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref || github.run_id }}-${{ inputs.brand_name}}-${{ inputs.stream_name }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/test-image' }}
 
 jobs:
   build_push:
     name: Build and push image
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test-image')
     environment: image-publishing
     runs-on: ubuntu-26.04
 
@@ -67,9 +70,12 @@ jobs:
       - name: Default Tag
         id: gen-default-tag
         run: |
-          DEFAULT_TAG=$(just generate-default-tag)
-
-          echo "DEFAULT_TAG=${DEFAULT_TAG}" >> $GITHUB_ENV
+          if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
+            DEFAULT_TAG=test
+          else
+            DEFAULT_TAG=$(just generate-default-tag)
+          fi
+          echo "DEFAULT_TAG=${DEFAULT_TAG}" >> "$GITHUB_ENV"
 
       - name: Prepare environment
         run: |
@@ -105,14 +111,14 @@ jobs:
 
       - name: Generate Build Tags
         id: gen-build-tags
+        shell: bash
         run: |
-          alias_tags="$(just generate-build-tags \
-                        ${IMAGE_NAME} \
-                        ${DEFAULT_TAG})"
-
-          echo "Tags for this Action..."
-          echo "${alias_tags}"
-          echo "alias_tags=${alias_tags}" >> $GITHUB_OUTPUT
+          if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
+            alias_tags="test-$(date -u +%Y%m%d)-${GITHUB_SHA}"
+          else
+            alias_tags=$(just generate-build-tags "$IMAGE_NAME" "$DEFAULT_TAG")
+          fi
+          echo "alias_tags=${alias_tags}" >> "$GITHUB_OUTPUT"
 
       - name: Tag Image
         id: tag-images
@@ -124,18 +130,14 @@ jobs:
             "${DEFAULT_TAG}" \
             "${ALIAS_TAGS}"
 
-      # These `if` statements are so that pull requests for your custom images do not make it publish any packages under your name without you knowing
-      # They also check if the runner is on the default branch so that things like the merge queue (if you enable it), are going to work
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push To GHCR
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         id: push-image
         env:
           ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
@@ -149,13 +151,8 @@ jobs:
 
           echo "digest=${digest}" >> $GITHUB_OUTPUT
 
-      # This section is optional and only needs to be enabled if you plan on distributing
-      # your project for others to consume. You will need to create a public and private key
-      # using Cosign and save the private key as a repository secret in Github for this workflow
-      # to consume. For more details, review the image signing section of the README.
+      # The private key is supplied only to this step by image-publishing.
       - name: Sign container image
-        id: sign-image
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
           COSIGN_EXPERIMENTAL: false
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
@@ -165,6 +162,39 @@ jobs:
           # https://github.com/containers/container-libs/issues/388
           # https://github.com/coreos/rpm-ostree/issues/5509
           # use old bundle format, so we can use newer cosign 3.X.X instead of 2.X.X
-          cosign sign -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY ${IMAGE_REGISTRY}/${IMAGE_NAME}@${DIGEST}
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          cosign sign -y --new-bundle-format=false --use-signing-config=false \
+            --key env://COSIGN_PRIVATE_KEY "$IMAGE_REGISTRY/$IMAGE_NAME@$DIGEST"
           echo "BOOTSTRAP_PUBLISHED_DIGEST=${DIGEST}"
 
+      - name: Verify published digest
+        env:
+          DIGEST: ${{ steps.push-image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign verify --new-bundle-format=false --key cosign.pub \
+            "$IMAGE_REGISTRY/$IMAGE_NAME@$DIGEST"
+          base=$(awk '$1 == "FROM" && $2 ~ /^ghcr[.]io\/ublue-os\/aurora-dx:stable@sha256:/ {print $2}' Containerfile)
+          {
+            printf 'Source: `%s`\n\n' "$GITHUB_SHA"
+            printf 'Base: `%s`\n\n' "$base"
+            printf 'Verified image: `%s@%s`\n' "$IMAGE_REGISTRY/$IMAGE_NAME" "$DIGEST"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Update test alias
+        if: github.ref == 'refs/heads/test-image'
+        env:
+          DIGEST: ${{ steps.push-image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          head=$(git ls-remote --exit-code origin refs/heads/test-image | cut -f1)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo 'A newer test-image revision exists; leaving :test unchanged.'
+            exit 0
+          fi
+          image="$IMAGE_REGISTRY/$IMAGE_NAME"
+          authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+          skopeo copy --preserve-digests --authfile "$authfile" \
+            "docker://$image@$DIGEST" "docker://$image:test"
+          [[ $(skopeo inspect --authfile "$authfile" --no-tags --format '{{.Digest}}' "docker://$image:test") == "$DIGEST" ]]
