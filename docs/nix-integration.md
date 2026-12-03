@@ -127,3 +127,10 @@ The supported Nix downgrade range and the behavior of locally customized
 `/etc` across updates and rollback require VM acceptance. Confirm permissions,
 store and database compatibility, profile manifests, and GC roots before
 relying on any Nix-enabled rollback.
+
+## Integration tests
+
+The [acceptance procedures](../tests/nix/README.md) cover the locked Nix
+fixture, dependency CI, Proxmox guest checks, and owner hardware
+acceptance. Use the exact reviewed source and approved signed candidate
+digests when collecting acceptance evidence.
