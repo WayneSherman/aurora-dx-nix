@@ -84,7 +84,7 @@ jobs:
           image_name=${IMAGE_NAME,,}
           case "$GITHUB_REF" in
             refs/heads/main) publish_image="${IMAGE_REGISTRY,,}/$image_name" ;;
-            refs/heads/test-image) publish_image=ghcr.io/waynesherman/aurora-dx-nix-desktop ;;
+            refs/heads/test-image) publish_image=ghcr.io/waynesherman/aurora-dx-nix-test ;;
             *) printf 'Unexpected publishing ref: %s\n' "$GITHUB_REF" >&2; exit 1 ;;
           esac
           {

@@ -40,7 +40,7 @@ podman run --rm --entrypoint /usr/bin/systemd-analyze "$built_image" verify \
 
 - The owner integrates the reviewed revision into protected `test-image`.
   GitHub Actions builds it, publishes a source-specific test tag in the private
-  `ghcr.io/waynesherman/aurora-dx-nix-desktop` package, signs and verifies the
+  `ghcr.io/waynesherman/aurora-dx-nix-test` package, signs and verifies the
   digest, and advances `:test` only after verification.
   Independently verify the immutable reference with the established public key
   using `cosign verify --new-bundle-format=false --key cosign.pub "$candidate"`.
