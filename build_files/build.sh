@@ -8,6 +8,31 @@ cp -avf "/ctx/system_files"/. /
 dnf5 --repo=fedora,updates,updates-archive --setopt=gpgcheck=1 \
     --setopt='*.skip_if_unavailable=0' -y install nix nix-daemon
 dnf5 history info last
+
+# The proprietary RPM is opt-in for private test builds.
+case "${INSTALL_CHATGPT_DESKTOP:-0}" in
+    0) ;;
+    1)
+        chatgpt_version=26.1120.50957-1.x86_64
+        chatgpt_sha256=4a1c90f7a367e81976df535f286430606c69a2cb54b16244bda8722968070c28
+        chatgpt_rpm="/tmp/chatgpt-${chatgpt_version}.rpm"
+        curl --proto '=https' --proto-redir '=https' --fail --location \
+            --silent --show-error --retry 3 --output "$chatgpt_rpm" \
+            "https://persistent.oaistatic.com/codex-app-prod/linux/rpm/x86_64/${chatgpt_rpm##*/}"
+        printf '%s  %s\n' "$chatgpt_sha256" "$chatgpt_rpm" | sha256sum --check
+        dnf5 --repo=fedora,updates,updates-archive --setopt=gpgcheck=1 \
+            --setopt='*.skip_if_unavailable=0' -y install "$chatgpt_rpm"
+        dnf5 history info last
+        test "$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}' chatgpt)" = "$chatgpt_version"
+        test -x /usr/bin/chatgpt
+        test -f /usr/share/applications/chatgpt.desktop
+        ;;
+    *)
+        printf 'INSTALL_CHATGPT_DESKTOP must be 0 or 1\n' >&2
+        exit 1
+        ;;
+esac
+
 printf 'Installed RPM inventory (NEVRA)\n'
 rpm -qa --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort
 /usr/bin/busybox sh -c 'true'
