@@ -8,7 +8,7 @@
 
   "nix": {
     "enabled": true,
-    "managerFilePatterns": ["^tests/nix/flake\\.nix$"],
+    "managerFilePatterns": ["tests/nix/flake.nix"],
   },
 
   "packageRules": [
