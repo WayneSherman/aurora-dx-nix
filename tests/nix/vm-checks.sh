@@ -483,7 +483,7 @@ config_cases() (
 
     for case in missing invalid; do
         case "$case" in
-            missing) pattern='No such file|does not exist|cannot open|opening' ;;
+            missing) pattern='included from .* not found' ;;
             invalid)
                 printf '%s\n' 'sandbox = invalid-aurora-test-value' > "$tmp/invalid"
                 pattern='invalid-aurora-test-value'
