@@ -131,6 +131,6 @@ relying on any Nix-enabled rollback.
 ## Integration tests
 
 The [acceptance procedures](../tests/nix/README.md) cover the locked Nix
-fixture, dependency CI, disposable QCOW2 guest checks, and owner hardware
+fixture, dependency CI, Proxmox guest checks, and owner hardware
 acceptance. Use the exact reviewed source and approved signed candidate
 digests when collecting acceptance evidence.

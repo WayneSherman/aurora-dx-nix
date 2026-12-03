@@ -1,7 +1,8 @@
 # Nix integration acceptance tests
 
 Use [plan Section 6][plan] and the [approved implementation design][design] for acceptance.
-These tests run against the installed OS in disposable x86-64 QCOW2 guests.
+Run the guest checks against the installed OS on the disposable x86-64 Proxmox
+`aurora-dx-test` VM. Use LVM-Thin snapshots or clones for repeatable starting points.
 The read-only GitHub Actions job checks shell and Just sources and fetches and
 evaluates the committed flake. It has no publication credentials or VM duties.
 
@@ -12,7 +13,7 @@ evaluates the committed flake. It has no publication credentials or VM duties.
   Keep the directory root-owned. Use a disposable VM with its own administrator,
   network access to GitHub and cache.nixos.org, and console access for boot
   failures. The guest uses Fedora's Bash, jq, util-linux, systemd, RPM and SELinux
-  tools. Use a separate QCOW2 clone for each destructive scenario.
+  tools. Start each disruptive scenario from a clean LVM-Thin snapshot or clone.
 - The fixture uses the Nixpkgs 26.05 channel with its initial lock taken verbatim
   from the [Home Manager release-26.05 lock][lock]. Only the Nixpkgs input is
   used. Renovate's Nix manager tracks subsequent updates. Require the
@@ -37,65 +38,50 @@ podman run --rm --entrypoint /usr/bin/systemd-analyze "$built_image" verify \
   /usr/lib/systemd/system/nix-daemon.service
 ~~~
 
-- The current publication job is main-only and uses operational aliases.
-  Candidate publication needs the separately approved trusted-main path in
-  the [implementation design][design] (Section 4 and G6). Build the selected reviewed
-  commit without secrets, publish only a candidate-specific tag from the
-  trusted signing job, and verify the resulting immutable digest with
-  `cosign verify --new-bundle-format=false --key cosign.pub "$candidate"`.
-  Record source and base revisions, RPM inventory, workflow run and attempt,
-  registry digest and signature evidence. Review changes from the inspected
-  Nix, systemd and SELinux inputs before relying on the previous findings.
-  For compatibility testing, use two independently reviewed signed candidate
-  digests with the intended Nix versions. Record the actual versions.
-- Enforce the repository-scoped `sigstoreSigned` policy for the project and
-  approved stock images. Use the [baseline trust setup][trust] for the project
-  policy, key and discovery files. For rebase and update run
-  `bootc switch --enforce-container-sigpolicy "$candidate"` (and the same for
-  the second immutable digest), save staging output and reboot. Record the
-  booted digest and `containerPolicy` mode from `bootc status --json` at each
-  stage. Check for overrides in both installer and installed system policy.
-  The independent Cosign result is additional evidence.
+- The owner integrates the reviewed revision into protected `test-image`.
+  GitHub Actions builds it, publishes a source-specific test tag, signs and
+  verifies the digest, and advances `:test` only after verification.
+  Independently verify the immutable reference with the established public key
+  using `cosign verify --new-bundle-format=false --key cosign.pub "$candidate"`.
+  Record the source and base revisions, RPM inventory, workflow run and
+  attempt, registry digest and signature evidence. Use the digest for
+  acceptance. For compatibility testing, use two reviewed, independently
+  verified digests with the intended Nix versions and record their actual
+  versions.
+- Apply the approved repository-scoped `sigstoreSigned` policy. Use the
+  [project test runbook][trust] for the key and registry discovery setup.
+  Use `bootc switch --enforce-container-sigpolicy "$candidate"` for the
+  initial switch and repeat with the second immutable digest for update tests.
+  Save staging output and reboot. Record the booted digest and
+  `containerPolicy` mode from `bootc status --json` at each stage.
 
-## QCOW2 guest setup
+## Proxmox guest setup
 
-1. Use a fresh QCOW2 disk of at least 20 GiB for the fresh-install path and a
-   separate stock or accepted-baseline QCOW2 guest for rebase. Use a compatible
-   bootc stock deployment with a verified pinned recovery image. On rebase,
-   prove `/var/nix` is absent and that no workstation setup has run before
-   staging the candidate. Retain these preflight results.
-2. Reuse the QCOW2 builder/launch tooling in `Justfile` or libvirt where it
-   can install from the verified digest under the approved container policy.
-   Record the exact builder digest and tooling versions. The inherited
-   `build-disk.yml` uses `latest`. A disk produced by that default or a
-   cached `output/qcow2/disk.qcow2` does not establish candidate provenance.
-   If the builder cannot enforce the source and target policy, use native
-   bootc installation into a fresh secondary QCOW2 disk attached to a
-   disposable installer VM. Verify the disk's identity in the installer
-   before writing it.
-3. On the native path, use a signature-policy-enforced Podman pull of the
-   reviewed digest, then run that exact local image with bootc's
-   `install to-disk --target-imgref "$candidate" --enforce-container-sigpolicy
-   --run-fetch-check` against the identified blank disk. Supply the approved
-   policy, public key and registry discovery configuration in the installer
-   context where bootc performs its fetch check and in the installed
-   deployment before subsequent pulls. Bootc installs from the already pulled
-   image, so capture both the enforced source pull and successful target check.
-   Use UEFI and retain the console/install evidence. Check that the installed
-   disk is bootable and that first boot of the new disk is the exact candidate.
-   If the selected builder/install path cannot supply those inputs, record
-   the fresh-install case as blocked.
-4. On both paths, quiesce automatic operating-system updates, including
+1. Start with the existing Proxmox `aurora-dx-test` guest on an approved
+   stock or accepted baseline deployment. Confirm LVM-Thin snapshot or
+   clone support, console access and the pinned stock recovery deployment.
+   Confirm `/var/nix` is absent, and capture the initial state before
+   any workstation provisioning or Nix client activity. Save the starting
+   snapshot or clone.
+2. Suspend automatic OS updates before staging the candidate. Inspect
    `uupd.timer` and `bootc-fetch-apply-updates.timer` where installed. Use
-   Aurora's existing control, inspect the actual installed timers, and save
-   their state on each deployment. Preserve unrelated maintenance. Use
-   the console or a distinct administrative SSH session for the checks.
-   No fixture-user login or workstation configuration is needed to start Nix.
+   the existing Aurora update control and save the relevant timer state for
+   each deployment. Preserve unrelated maintenance. Use the console or a
+   separate administrative SSH session for the automated checks.
+3. Follow the [project test runbook][trust] to switch to the verified
+   digest and reboot. Run the automated guest phases below, then open
+   ChatGPT Desktop in the guest for applicable exploratory checks and desktop
+   inspection. For failure cases, save the diagnostics before restoring or
+   discarding a clone.
+
+Fresh OS installation tests are deferred to a later phase. The `fresh` script
+phase below verifies Nix initialization on the first candidate boot from a
+clean baseline.
 
 ## Automated guest phases
 
 Run commands like the following with approved immutable references assigned
-to the shell variables. Run each successful path on its own disk. Save
+to the shell variables. Use a known starting snapshot or clone for each test path. Save
 stdout/stderr, exit status, guest identity and boot ID for every phase.
 The script checks the booted digest and policy mode for each invocation.
 
@@ -111,7 +97,7 @@ sudo bash "$guest_test" relabel "$candidate"
 
 | Checkpoint | Phases and required evidence |
 | --- | --- |
-| First boot on fresh install and rebase | Run `fresh` before using any Nix client or creating fixture users. It checks mount identity/writeability, root metadata, real boot ordering, socket state and native parents. The daemon is still inactive and the database is absent. Record the first boot ID. Then run `enroll` and `seed` on each disk. |
+| First candidate boot from the baseline | Run `fresh` before using any Nix client or creating fixture users. It checks mount identity and writability, root metadata, actual boot ordering, socket state and native parents. The daemon is still inactive and the database is absent. Record the first boot ID, then run `enroll` and `seed`. |
 | Function and security | `seed` starts from an absent fixture path, uses zero local build jobs for the cache object, verifies its signature and forces a unique local derivation with an accessible host sentinel hidden from the builder. It enters the locked dev shell, executes Hello and records a profile and roots. `direct` repeats peer authorization with the socket unit stopped. `profile` exercises profile removal, root replacement/removal and rooted state after native GC. `relabel` tests an actual context repair through each path. |
 | Reboot | Reboot and run `verify`. Assert a different boot ID. Check the store/database, profile and roots, IDs, labels, native shell behavior and effective authorization. |
 | Nix-enabled update | Stage the second reviewed digest under the signature policy, verify staging and reboot. Run `verify` against the new digest before changes, then `write` to create a local build root and profile with the newer Nix. Reboot again and run `verify` against the new digest. |
@@ -129,8 +115,8 @@ and the accepted stock deployment should remain pinned.
 
 ## Failure and recovery procedures
 
-Quiesce Nix workloads first. Start each case from a fresh clone of a healthy
-seeded guest snapshot. Save diagnostics before restoring the clone on failure.
+Quiesce Nix workloads first. Start each case from a known healthy, seeded
+LVM-Thin snapshot or clone. Save diagnostics before restoring the guest.
 These cases change mount or daemon state and can intentionally leave the
 guest unable to use Nix if an assertion stops execution.
 
@@ -217,8 +203,8 @@ sudo bash "$guest_test" check-bad-boot "$candidate"
   procedures. Image build/signing, guest execution and hardware acceptance
   are later authorized stages.
 
-[plan]: https://github.com/WayneSherman/aurora-dx-nix-design/blob/0b9b1bd7c72033bfa837c60b9fd0dadd45ed1238/plans/plan-nix-integration.md#6-test-authoring-and-execution
-[design]: https://github.com/WayneSherman/aurora-dx-nix-design/blob/0b9b1bd7c72033bfa837c60b9fd0dadd45ed1238/architecture/nix-integration-implementation-design.md
-[trust]: https://github.com/WayneSherman/aurora-dx-nix-design/blob/0b9b1bd7c72033bfa837c60b9fd0dadd45ed1238/development/tests/README.md
+[plan]: https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/plans/plan-nix-integration.md#6-test-authoring-and-execution
+[design]: https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/architecture/nix-integration-implementation-design.md
+[trust]: https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/development/tests/README.md
 [baseline]: https://github.com/WayneSherman/aurora-dx-nix-design/blob/0b9b1bd7c72033bfa837c60b9fd0dadd45ed1238/development/tests/2026-11-30-baseline-acceptance.md
 [lock]: https://github.com/nix-community/home-manager/blob/8427ce843886296bcba163ed3c6ed4368a676362/flake.lock

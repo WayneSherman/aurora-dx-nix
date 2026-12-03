@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run as root inside an authorized disposable QCOW2 guest.
+# Run as root inside the authorized disposable Aurora-DX guest.
 set -Eeuo pipefail
 export LC_ALL=C
 trap 'printf "FAIL [%s] line %s: %s\n" "$phase" "$LINENO" "$BASH_COMMAND" >&2' ERR
