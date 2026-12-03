@@ -6,10 +6,20 @@
 
   "rebaseWhen": "never",
 
+  "nix": {
+    "enabled": true,
+    "managerFilePatterns": ["^tests/nix/flake\\.nix$"],
+  },
+
   "packageRules": [
     {
       "automerge": true,
       "matchUpdateTypes": ["pin", "pinDigest"]
+    },
+    {
+      "matchManagers": ["nix"],
+      "matchFileNames": ["tests/nix/**"],
+      "automerge": false,
     },
     // This prevents the default demo image used in ublue-os/image-template
     // from being pinned as it serves no purpose there
