@@ -39,8 +39,9 @@ podman run --rm --entrypoint /usr/bin/systemd-analyze "$built_image" verify \
 ~~~
 
 - The owner integrates the reviewed revision into protected `test-image`.
-  GitHub Actions builds it, publishes a source-specific test tag, signs and
-  verifies the digest, and advances `:test` only after verification.
+  GitHub Actions builds it, publishes a source-specific test tag in the private
+  `ghcr.io/waynesherman/aurora-dx-nix-desktop` package, signs and verifies the
+  digest, and advances `:test` only after verification.
   Independently verify the immutable reference with the established public key
   using `cosign verify --new-bundle-format=false --key cosign.pub "$candidate"`.
   Record the source and base revisions, RPM inventory, workflow run and
@@ -49,8 +50,10 @@ podman run --rm --entrypoint /usr/bin/systemd-analyze "$built_image" verify \
   verified digests with the intended Nix versions and record their actual
   versions.
 - Apply the approved repository-scoped `sigstoreSigned` policy. Use the
-  [project test runbook][trust] for the key and registry discovery setup.
-  Use `bootc switch --enforce-container-sigpolicy "$candidate"` for the
+  [project test runbook][trust] for the key and registry discovery setup. Extend
+  both policies to the exact Desktop package name with the same public key and
+  configure the guest's `/etc/ostree/auth.json` with the owner-provided GitHub
+  classic PAT scoped to `read:packages`. Use `bootc switch --enforce-container-sigpolicy "$candidate"` for the
   initial switch and repeat with the second immutable digest for update tests.
   Save staging output and reboot. Record the booted digest and
   `containerPolicy` mode from `bootc status --json` at each stage.

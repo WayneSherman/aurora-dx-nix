@@ -77,11 +77,20 @@ jobs:
           fi
           echo "DEFAULT_TAG=${DEFAULT_TAG}" >> "$GITHUB_ENV"
 
-      - name: Prepare environment
+      - name: Set publishing destination
+        shell: bash
         run: |
-          # Lowercase the image uri https://github.com/macbre/push-to-ghcr/issues/12
-          echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}" >> ${GITHUB_ENV}
-          echo "IMAGE_NAME=${IMAGE_NAME,,}" >> ${GITHUB_ENV}
+          set -euo pipefail
+          image_name=${IMAGE_NAME,,}
+          case "$GITHUB_REF" in
+            refs/heads/main) publish_image="${IMAGE_REGISTRY,,}/$image_name" ;;
+            refs/heads/test-image) publish_image=ghcr.io/waynesherman/aurora-dx-nix-desktop ;;
+            *) printf 'Unexpected publishing ref: %s\n' "$GITHUB_REF" >&2; exit 1 ;;
+          esac
+          {
+            printf 'IMAGE_NAME=%s\n' "$image_name"
+            printf 'PUBLISH_IMAGE=%s\n' "$publish_image"
+          } >> "$GITHUB_ENV"
 
       # This actually builds the container image
       - name: Build Image
@@ -137,6 +146,34 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Check package and registry access before publication
+        shell: bash
+        run: |
+          set -euo pipefail
+          packages=$(podman run --rm --pull=never --network=none --entrypoint /usr/bin/rpm \
+            "$IMAGE_NAME:$DEFAULT_TAG" -qa --qf '%{NAME}\n')
+          if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
+            if ! grep -Fxq chatgpt <<< "$packages"; then
+              echo 'ChatGPT Desktop is missing from the test image.' >&2
+              exit 1
+            fi
+            # A new GHCR package starts private. Reject an existing public destination.
+            response=$(mktemp)
+            trap 'rm -f -- "$response"' EXIT
+            status=$(curl --disable --proto '=https' --silent --show-error --max-time 30 \
+              --output "$response" --write-out '%{http_code}' --get \
+              --data-urlencode 'service=ghcr.io' \
+              --data-urlencode "scope=repository:${PUBLISH_IMAGE#ghcr.io/}:pull" \
+              https://ghcr.io/token)
+            if [[ "$status" != 403 ]] || ! jq -e '.errors[0].code == "DENIED"' "$response" >/dev/null; then
+              printf 'Expected GHCR to deny anonymous pulls for %s (HTTP %s).\n' "$PUBLISH_IMAGE" "$status" >&2
+              exit 1
+            fi
+          elif grep -Fxq chatgpt <<< "$packages"; then
+            echo 'A public release image contains ChatGPT Desktop.' >&2
+            exit 1
+          fi
+
       - name: Push To GHCR
         id: push-image
         env:
@@ -144,7 +181,7 @@ jobs:
         run: |
           set -euox pipefail
           for tag in ${ALIAS_TAGS}; do
-            podman push --digestfile=/tmp/digestfile ${IMAGE_NAME}:${tag} ${IMAGE_REGISTRY}/${IMAGE_NAME}:${tag}
+            podman push --digestfile=/tmp/digestfile "$IMAGE_NAME:$tag" "$PUBLISH_IMAGE:$tag"
           done
 
           digest=$(< /tmp/digestfile)
@@ -165,7 +202,7 @@ jobs:
           set -euo pipefail
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           cosign sign -y --new-bundle-format=false --use-signing-config=false \
-            --key env://COSIGN_PRIVATE_KEY "$IMAGE_REGISTRY/$IMAGE_NAME@$DIGEST"
+            --key env://COSIGN_PRIVATE_KEY "$PUBLISH_IMAGE@$DIGEST"
           echo "BOOTSTRAP_PUBLISHED_DIGEST=${DIGEST}"
 
       - name: Verify published digest
@@ -174,12 +211,12 @@ jobs:
         run: |
           set -euo pipefail
           cosign verify --new-bundle-format=false --key cosign.pub \
-            "$IMAGE_REGISTRY/$IMAGE_NAME@$DIGEST"
+            "$PUBLISH_IMAGE@$DIGEST"
           base=$(awk '$1 == "FROM" && $2 ~ /^ghcr[.]io\/ublue-os\/aurora-dx:stable@sha256:/ {print $2}' Containerfile)
           {
             printf 'Source: `%s`\n\n' "$GITHUB_SHA"
             printf 'Base: `%s`\n\n' "$base"
-            printf 'Verified image: `%s@%s`\n' "$IMAGE_REGISTRY/$IMAGE_NAME" "$DIGEST"
+            printf 'Verified image: `%s@%s`\n' "$PUBLISH_IMAGE" "$DIGEST"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Update test alias
@@ -193,8 +230,7 @@ jobs:
             echo 'A newer test-image revision exists; leaving :test unchanged.'
             exit 0
           fi
-          image="$IMAGE_REGISTRY/$IMAGE_NAME"
           authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
           skopeo copy --preserve-digests --authfile "$authfile" \
-            "docker://$image@$DIGEST" "docker://$image:test"
-          [[ $(skopeo inspect --authfile "$authfile" --no-tags --format '{{.Digest}}' "docker://$image:test") == "$DIGEST" ]]
+            "docker://$PUBLISH_IMAGE@$DIGEST" "docker://$PUBLISH_IMAGE:test"
+          [[ $(skopeo inspect --authfile "$authfile" --no-tags --format '{{.Digest}}' "docker://$PUBLISH_IMAGE:test") == "$DIGEST" ]]

@@ -13,7 +13,7 @@ esac
 
 die() { printf 'FAIL [%s] %s\n' "$phase" "$*" >&2; exit 1; }
 [[ $EUID == 0 ]] || die "run as root in the test guest"
-[[ $image =~ ^ghcr\.io/(waynesherman/aurora-dx-nix|ublue-os/aurora-dx(:stable)?)@sha256:[a-f0-9]{64}$ ]] ||
+[[ $image =~ ^ghcr\.io/(waynesherman/aurora-dx-nix(-desktop)?|ublue-os/aurora-dx(:stable)?)@sha256:[a-f0-9]{64}$ ]] ||
     die "supply an approved immutable project or stock image reference"
 
 fixture="path:$(cd -- "$(dirname -- "$0")" && pwd)"

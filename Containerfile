@@ -30,8 +30,6 @@ FROM ghcr.io/ublue-os/aurora-dx:stable@sha256:8591f68eed99333993234f2c87aad1686c
 ## make modifications desired in your image and install packages by modifying the build.sh script
 ## the following RUN directive does all the things required to run "build.sh" as recommended.
 
-ARG INSTALL_CHATGPT_DESKTOP=0
-
 RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
     --mount=type=cache,dst=/var/cache \
     --mount=type=cache,dst=/var/log \
