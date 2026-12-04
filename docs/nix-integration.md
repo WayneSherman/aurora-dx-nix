@@ -50,7 +50,9 @@ store objects are hidden by the bind mount. Fedora's sysusers and
 tmpfiles definitions provide the build accounts and required state parents.
 Nix initializes its store and database when needed. Both vendor activation
 units retain their path requirements and writability condition. Their
-drop-ins bind their lifecycle to `nix.mount`. Automatic activation uses
+drop-ins bind their lifecycle to `nix.mount` and require the socket parent
+`/nix/var/nix/daemon-socket` to be a directory, in addition to the vendor
+writability condition. Automatic activation uses
 `nix-daemon.socket`, and direct daemon starts use the same mount dependency.
 The RPM's seven-day cleanup applies to build scratch directories. Automatic
 store garbage collection is deferred.

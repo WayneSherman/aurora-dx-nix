@@ -143,7 +143,18 @@ cursor; an old journal entry or generic connection reset is not sufficient.
 The expected nonempty mountpoint warning is acceptable only with the empty
 RPM-owned directory skeleton and no hidden mutable state.
 
+Use `boot`, `fresh`, `seed`, `verify` and `write` for their boot-time checks
+before manually restarting or remounting Nix units. After intentional runtime
+recovery, use `verify-runtime` on a seeded VM: it checks current readiness,
+policy, authorization, identities, labels and retained data without comparing
+runtime activation timestamps to the boot-time tmpfiles timestamp. The failure
+phases also perform runtime readiness and seeded-data checks after recovery.
+
 ## Failure and recovery procedures
+
+In `failure init`, a writable regular file at the socket-parent path must
+cause both units to be condition-skipped (`ConditionResult=no`, inactive),
+with no listener. A failed bind or transient daemon start does not pass.
 
 Quiesce Nix workloads first. Start each case from a known healthy, seeded
 vm snapshot. Save diagnostics outside the guest before restoring the vm snapshot.

@@ -7,7 +7,7 @@ trap 'printf "FAIL [%s] line %s: %s\n" "$phase" "$LINENO" "$BASH_COMMAND" >&2' E
 phase=${1:-}
 image=${2:-}
 case "$phase" in
-    boot|fresh|enroll|seed|verify|write|stock|direct|socket-recreate|relabel|config|profile|failure|stage-bad-boot|check-bad-boot) ;;
+    boot|fresh|enroll|seed|verify|verify-runtime|write|stock|direct|socket-recreate|relabel|config|profile|failure|stage-bad-boot|check-bad-boot) ;;
     *) printf 'Usage: %s PHASE IMAGE@sha256:DIGEST [FAILURE_CASE]\n' "$0" >&2; exit 2 ;;
 esac
 
@@ -147,21 +147,14 @@ socket_labels() {
     [[ $(identity /nix/var/nix/daemon-socket/socket) == "$(identity /var/nix/var/nix/daemon-socket/socket)" ]]
 }
 
-boot() {
-    local prepared mounted tmpfiles socket unit
+readiness() {
+    local unit
     storage
     active nix.mount
     active nix-daemon.socket
     [[ $(property nix-daemon.socket ConditionResult) == yes ]]
     [[ -S /nix/var/nix/daemon-socket/socket && -d /nix/var/nix/builds ]]
     socket_labels
-    prepared=$(property nix-storage-prepare.service ExecMainExitTimestampMonotonic)
-    mounted=$(property nix.mount ActiveEnterTimestampMonotonic)
-    tmpfiles=$(property systemd-tmpfiles-setup.service ActiveEnterTimestampMonotonic)
-    socket=$(property nix-daemon.socket ActiveEnterTimestampMonotonic)
-    printf 'Monotonic usec: prepared=%s mounted=%s tmpfiles=%s socket=%s\n' \
-        "$prepared" "$mounted" "$tmpfiles" "$socket"
-    (( prepared > 0 && prepared <= mounted && mounted <= tmpfiles && tmpfiles <= socket ))
     for unit in nix.mount nix-daemon.socket; do
         [[ $(systemctl is-enabled "$unit") == enabled ]]
     done
@@ -169,6 +162,19 @@ boot() {
     systemd-analyze verify /usr/lib/systemd/system/{nix.mount,nix-storage-prepare.service,nix-daemon.socket,nix-daemon.service}
     boot_health
     updates_quiet
+}
+
+# Only use boot ordering assertions before any manual unit restart or remount.
+boot() {
+    local prepared mounted tmpfiles socket
+    readiness
+    prepared=$(property nix-storage-prepare.service ExecMainExitTimestampMonotonic)
+    mounted=$(property nix.mount ActiveEnterTimestampMonotonic)
+    tmpfiles=$(property systemd-tmpfiles-setup.service ActiveEnterTimestampMonotonic)
+    socket=$(property nix-daemon.socket ActiveEnterTimestampMonotonic)
+    printf 'Monotonic usec: prepared=%s mounted=%s tmpfiles=%s socket=%s\n' \
+        "$prepared" "$mounted" "$tmpfiles" "$socket"
+    (( prepared > 0 && prepared <= mounted && mounted <= tmpfiles && tmpfiles <= socket ))
 }
 
 has_group() { as_user "$1" id -nG | tr ' ' '\n' | grep -Fx "$2" >/dev/null; }
@@ -241,10 +247,12 @@ settings() {
         (setting("experimental-features") | index("nix-command")) != null and
         (setting("experimental-features") | index("flakes")) != null and
         (setting("nix-path") | index("nixpkgs=flake:nixpkgs")) != null and
-        setting("ssl-cert-file") == "/etc/pki/tls/certs/ca-bundle.crt" and
+        setting("ssl-cert-file") == "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem" and
         setting("auto-optimise-store") == true and
         setting("min-free") == 0
     '
+    as_user "$allowed" test -r /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+    as_user "$allowed" test -s /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
     [[ $(stat -c '%u:%g %a' /etc/nix/nix.conf) == '0:0 644' ]]
     [[ $(stat -c '%u:%g %a' /usr/share/aurora-dx-nix/nix-policy.conf) == '0:0 644' ]]
     rpm -qf /usr/bin/nix /usr/bin/nix-daemon /usr/bin/busybox /etc/nix/registry.json /etc/profile.d/nix.sh
@@ -395,6 +403,24 @@ blocked_units() {
     done
 }
 
+invalid_socket_parent_blocked() {
+    local unit listeners
+    for unit in nix-daemon.socket nix-daemon.service; do
+        # A condition skip must succeed without starting the unit; a failed
+        # bind or a Type=simple process that exits is not a precondition pass.
+        systemctl start "$unit"
+        systemctl show "$unit" -p ActiveState -p SubState -p ConditionResult -p Result
+        [[ $(property "$unit" ConditionResult) == no ]]
+        [[ $(property "$unit" ActiveState) == inactive ]]
+    done
+    inactive nix-daemon.socket
+    inactive nix-daemon.service
+    listeners=$(ss -H -xl)
+    if grep -F '/nix/var/nix/daemon-socket/socket' <<< "$listeners"; then
+        die "a Nix daemon listener remains active"
+    fi
+}
+
 reset_nix_failures() {
     local unit
     for unit in nix.mount nix-storage-prepare.service nix-daemon.service nix-daemon.socket; do
@@ -410,9 +436,8 @@ recover() {
     storage
     systemd-tmpfiles --create nix-filesystem.conf nix-daemon.conf
     systemctl start nix-daemon.socket
-    socket_labels
-    access
-    functional
+    readiness
+    verify_seeded
 }
 
 failure() {
@@ -473,7 +498,7 @@ failure() {
             # The vendor oneshot may report CANTCREAT; verify both activation paths.
             systemd-tmpfiles --create nix-filesystem.conf nix-daemon.conf || :
             [[ -f $parent && ! -L $parent ]]
-            blocked_units
+            invalid_socket_parent_blocked
             rm -- "$parent"
             mv -T "$parent.aurora-test" "$parent"
             ;;
@@ -625,6 +650,14 @@ config_cases() (
     done
 )
 
+verify_seeded() {
+    access
+    settings
+    diff -u "$state/identities" <(record_identities)
+    functional
+    labels
+}
+
 deployment
 case "$phase" in
     boot) boot ;;
@@ -644,14 +677,8 @@ case "$phase" in
         access
         ;;
     seed) boot; seed; labels ;;
-    verify)
-        boot
-        access
-        settings
-        diff -u "$state/identities" <(record_identities)
-        functional
-        labels
-        ;;
+    verify) boot; verify_seeded ;;
+    verify-runtime) readiness; verify_seeded ;;
     write)
         boot
         access

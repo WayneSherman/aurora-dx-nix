@@ -11,7 +11,7 @@
     in {
       packages.${system} = {
         inherit (pkgs) hello;
-        sandboxProbe = pkgs.runCommandNoCC
+        sandboxProbe = pkgs.runCommand
           "aurora-nix-sandbox-${if nonce == "" then "eval" else nonce}"
           { allowSubstitutes = false; preferLocalBuild = true; }
           ''
