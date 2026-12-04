@@ -5,8 +5,21 @@ on:
     branches:
       - main
       - test-image
-    paths-ignore:
-      - '**/README.md'
+    # Build only for OCI image inputs or build/publishing infrastructure.
+    paths:
+      - 'Containerfile'
+      - 'Justfile'
+      - '**/*.just'
+      - 'image-template.env'
+      - '.containerignore'
+      - '.dockerignore'
+      - 'build_files/**'
+      - 'system_files/**'
+      - 'keys/**'
+      - 'cosign.pub'
+      - '.github/workflows/build.yml'
+      - '.github/scripts/check-private-ghcr.sh'
+      - '.github/actions/**'
   workflow_dispatch:
 
 env:
@@ -92,6 +105,12 @@ jobs:
             printf 'PUBLISH_IMAGE=%s\n' "$publish_image"
           } >> "$GITHUB_ENV"
 
+      # Check early so a public destination does not waste a full image build.
+      - name: Check test package privacy before build
+        if: github.ref == 'refs/heads/test-image'
+        shell: bash
+        run: bash .github/scripts/check-private-ghcr.sh "$PUBLISH_IMAGE"
+
       # This actually builds the container image
       - name: Build Image
         id: build-image
@@ -118,7 +137,7 @@ jobs:
       #      ${IMAGE_NAME} \
       #      ${DEFAULT_TAG}
 
-      - name: Check package and registry access before publication
+      - name: Check image packages before publication
         shell: bash
         run: |
           set -euo pipefail
@@ -127,18 +146,6 @@ jobs:
           if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
             if ! grep -Fxq chatgpt <<< "$packages"; then
               echo 'ChatGPT Desktop is missing from the test image.' >&2
-              exit 1
-            fi
-            # A new GHCR package starts private. Reject an existing public destination.
-            response=$(mktemp)
-            trap 'rm -f -- "$response"' EXIT
-            status=$(curl --disable --proto '=https' --silent --show-error --max-time 30 \
-              --output "$response" --write-out '%{http_code}' --get \
-              --data-urlencode 'service=ghcr.io' \
-              --data-urlencode "scope=repository:${PUBLISH_IMAGE#ghcr.io/}:pull" \
-              https://ghcr.io/token)
-            if [[ "$status" != 403 ]] || ! jq -e '.errors[0].code == "DENIED"' "$response" >/dev/null; then
-              printf 'Expected GHCR to deny anonymous pulls for %s (HTTP %s).\n' "$PUBLISH_IMAGE" "$status" >&2
               exit 1
             fi
           elif grep -Fxq chatgpt <<< "$packages"; then
@@ -174,6 +181,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Check test package privacy before push
+        if: github.ref == 'refs/heads/test-image'
+        shell: bash
+        run: bash .github/scripts/check-private-ghcr.sh "$PUBLISH_IMAGE"
+
       - name: Push To GHCR
         id: push-image
         env:
@@ -187,6 +199,11 @@ jobs:
           digest=$(< /tmp/digestfile)
 
           echo "digest=${digest}" >> $GITHUB_OUTPUT
+
+      - name: Check test package privacy after push
+        if: github.ref == 'refs/heads/test-image'
+        shell: bash
+        run: bash .github/scripts/check-private-ghcr.sh "$PUBLISH_IMAGE"
 
       # The private key is supplied only to this step by image-publishing.
       - name: Sign container image
@@ -230,6 +247,7 @@ jobs:
             echo 'A newer test-image revision exists; leaving :test unchanged.'
             exit 0
           fi
+          bash .github/scripts/check-private-ghcr.sh "$PUBLISH_IMAGE"
           authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
           skopeo copy --preserve-digests --authfile "$authfile" \
             "docker://$PUBLISH_IMAGE@$DIGEST" "docker://$PUBLISH_IMAGE:test"
