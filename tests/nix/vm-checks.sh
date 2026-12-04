@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run as root inside the authorized disposable Aurora-DX guest.
+# Run as root inside the authorized Aurora-DX test VM.
 set -Eeuo pipefail
 export LC_ALL=C
 trap 'printf "FAIL [%s] line %s: %s\n" "$phase" "$LINENO" "$BASH_COMMAND" >&2' ERR
@@ -369,7 +369,7 @@ recover() {
 
 failure() {
     local scenario=$1 scratch parent
-    [[ -s $state/hello ]] || die "seed a disposable guest snapshot first"
+    [[ -s $state/hello ]] || die "seed the test VM and capture a known-good vm snapshot first"
     [[ $scenario =~ ^(stop|missing|file|link|dangling|readonly|init|partial|wrong)$ ]] ||
         die "unknown failure scenario"
     # Quiesce builds before this phase. A busy mount is a failure to investigate.

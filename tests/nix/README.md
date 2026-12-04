@@ -1,8 +1,8 @@
 # Nix integration acceptance tests
 
 Use [plan Section 6][plan] and the [approved implementation design][design] for acceptance.
-Run the guest checks against the installed OS on the disposable x86-64 Proxmox
-`aurora-dx-test` VM. Use LVM-Thin snapshots or clones for repeatable starting points.
+Run the guest checks against the installed OS on the dedicated x86-64 Proxmox
+`aurora-dx-test` VM. Use vm snapshots for repeatable starting points.
 The read-only GitHub Actions job checks shell and Just sources and fetches and
 evaluates the committed flake. It has no publication credentials or VM duties.
 
@@ -10,10 +10,10 @@ evaluates the committed flake. It has no publication credentials or VM duties.
 
 - Use the exact reviewed test source. Transfer this directory to the guest at a
   path readable by its test users, for example `/var/tmp/aurora-nix-acceptance`.
-  Keep the directory root-owned. Use a disposable VM with its own administrator,
+  Keep the directory root-owned. Use the dedicated test VM with its own administrator,
   network access to GitHub and cache.nixos.org, and console access for boot
   failures. The guest uses Fedora's Bash, jq, util-linux, systemd, RPM and SELinux
-  tools. Start each disruptive scenario from a clean LVM-Thin snapshot or clone.
+  tools. Restore the appropriate clean vm snapshot before each disruptive scenario.
 - The fixture uses the Nixpkgs 26.05 channel with its initial lock taken verbatim
   from the [Home Manager release-26.05 lock][lock]. Only the Nixpkgs input is
   used. Renovate's Nix manager tracks subsequent updates. Require the
@@ -61,11 +61,10 @@ podman run --rm --entrypoint /usr/bin/systemd-analyze "$built_image" verify \
 ## Proxmox guest setup
 
 1. Start with the existing Proxmox `aurora-dx-test` guest on an approved
-   stock or accepted baseline deployment. Confirm LVM-Thin snapshot or
-   clone support, console access and the pinned stock recovery deployment.
+   stock or accepted baseline deployment. Confirm vm snapshot support, console access and the pinned stock recovery deployment.
    Confirm `/var/nix` is absent, and capture the initial state before
    any workstation provisioning or Nix client activity. Save the starting
-   snapshot or clone.
+   vm snapshot.
 2. Suspend automatic OS updates before staging the candidate. Inspect
    `uupd.timer` and `bootc-fetch-apply-updates.timer` where installed. Use
    the existing Aurora update control and save the relevant timer state for
@@ -74,8 +73,7 @@ podman run --rm --entrypoint /usr/bin/systemd-analyze "$built_image" verify \
 3. Follow the [project test runbook][trust] to switch to the verified
    digest and reboot. Run the automated guest phases below, then open
    ChatGPT Desktop in the guest for applicable exploratory checks and desktop
-   inspection. For failure cases, save the diagnostics before restoring or
-   discarding a clone.
+   inspection. For failure cases, save the diagnostics outside the guest before restoring the vm snapshot.
 
 Fresh OS installation tests are deferred to a later phase. The `fresh` script
 phase below verifies Nix initialization on the first candidate boot from a
@@ -84,7 +82,7 @@ clean baseline.
 ## Automated guest phases
 
 Run commands like the following with approved immutable references assigned
-to the shell variables. Use a known starting snapshot or clone for each test path. Save
+to the shell variables. Restore a known-good vm snapshot for each independent test path. Save
 stdout/stderr, exit status, guest identity and boot ID for every phase.
 The script checks the booted digest and policy mode for each invocation.
 
@@ -105,7 +103,7 @@ sudo bash "$guest_test" relabel "$candidate"
 | Reboot | Reboot and run `verify`. Assert a different boot ID. Check the store/database, profile and roots, IDs, labels, native shell behavior and effective authorization. |
 | Nix-enabled update | Stage the second reviewed digest under the signature policy, verify staging and reboot. Run `verify` against the new digest before changes, then `write` to create a local build root and profile with the newer Nix. Reboot again and run `verify` against the new digest. |
 | Nix-enabled rollback | Use native `bootc rollback`, reboot, and run `verify` against the original candidate. It checks that older Nix can read profiles and roots written by newer Nix. Run `profile` and exercise a local build again to verify older-version writes. Record database schema, RPM/Nix versions and observed supported limits. Leave an incompatible store intact for recovery. |
-| Stock rollback and return | Return to the verified pinned stock deployment with native boot selection/rollback. Reboot and run `stock` with the expected stock digest. It checks preserved on-disk database, profile manifest, roots and store files via `/var/nix`. Boot the existing Nix deployment and run `verify`. In a separate stock-based clone with preserved state, do a new signature-enforced rebase and run `verify` after documented enrollment recovery if needed. Capture any deployment-specific `/etc`, identity or authorization differences before remediation. |
+| Stock rollback and return | Return to the verified pinned stock deployment with native boot selection/rollback. Reboot and run `stock` with the expected stock digest. It checks preserved on-disk database, profile manifest, roots and store files via `/var/nix`. Boot the existing Nix deployment and run `verify`. In a separate test sequence starting from a stock-based vm snapshot with preserved state, do a new signature-enforced rebase and run `verify` after documented enrollment recovery if needed. Capture any deployment-specific `/etc`, identity or authorization differences before remediation. |
 
 Use approved, separately enrolled test users only. `enroll` specifically
 creates two new ordinary fixture accounts and enrolls only the allowed account
@@ -116,17 +114,19 @@ store ownership recursively. Record the booted and selected next deployment
 before using native rollback, since only one rollback slot may be available
 and the accepted stock deployment should remain pinned.
 
+Do not restore a vm snapshot within a sequence intended to verify native update, rollback or persistence. Export evidence before restoring the guest. Follow the [project test runbook][trust] for vm snapshot coverage, capacity and isolation requirements.
+
 ## Failure and recovery procedures
 
 Quiesce Nix workloads first. Start each case from a known healthy, seeded
-LVM-Thin snapshot or clone. Save diagnostics before restoring the guest.
+vm snapshot. Save diagnostics outside the guest before restoring the vm snapshot.
 These cases change mount or daemon state and can intentionally leave the
 guest unable to use Nix if an assertion stops execution.
 
 ~~~sh
 sudo bash "$guest_test" config "$candidate"
 sudo bash "$guest_test" failure "$candidate" missing
-# Repeat on separate clones with: stop file link dangling readonly init partial wrong
+# Restore the seeded vm snapshot before each separate case: stop file link dangling readonly init partial wrong
 sudo bash "$guest_test" stage-bad-boot "$candidate"
 sudo systemctl reboot
 # After reboot, with the same image and guest_test value:
@@ -150,7 +150,7 @@ sudo bash "$guest_test" check-bad-boot "$candidate"
   original parent and recover with the two scoped native tmpfiles rules and
   socket start. If a unit starts despite the required initialization failure,
   record a design gate failure.
-- Test actual unplanned mount disappearance from a separate seeded clone.
+- Test actual unplanned mount disappearance after restoring the healthy seeded vm snapshot.
   Quiesce clients and builds, activate the daemon once, and issue ordinary
   `umount /nix` outside systemd. If it succeeds, wait for the systemd
   transaction and assert the service/socket stop and no workers remain.
@@ -162,7 +162,7 @@ sudo bash "$guest_test" check-bad-boot "$candidate"
   later restrictive change affects new daemon connections, and missing or
   invalid includes fail in both client and daemon. For the latter checks it
   uses a valid client configuration to reach the daemon and checks the daemon
-  journal. In a deployment clone, make a harmless local `/etc/nix/nix.conf`
+  journal. In a separate test sequence starting from the appropriate vm snapshot, make a harmless local `/etc/nix/nix.conf`
   change and an authorized narrow test-local SELinux file-context customization,
   then run update and rollback. Capture deployment-specific configuration,
   `semanage fcontext -l -C`, policy outcomes and actual labels. Check revoked
@@ -183,7 +183,7 @@ sudo bash "$guest_test" check-bad-boot "$candidate"
 
 ## Owner checks and acceptance record
 
-- On a disposable VM with an actual fixture-user login, install the fixture
+- On the test VM restored to an appropriate vm snapshot, with an actual fixture-user login, install the fixture
   tool into that user's default profile with `nix --store daemon profile add`
   and a pinned fixture path. In a fresh Bash login, a representative non-login
   terminal, and a KDE terminal, record `command -v hello`, run `hello`, and

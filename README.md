@@ -15,6 +15,7 @@ candidate images or enabling operational updates. Secure Boot has its own
 verification path.
 
 Use `just check` and `just lint` for source review. Deploy and verify approved
-candidate digests in disposable test systems. Keep the trusted development VM
+candidate digests on the dedicated snapshot VM using known-good vm snapshots.
+Keep the trusted development VM
 on stock Aurora-DX and personal workstation configuration and credentials
 outside this repository.
