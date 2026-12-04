@@ -7,7 +7,7 @@ trap 'printf "FAIL [%s] line %s: %s\n" "$phase" "$LINENO" "$BASH_COMMAND" >&2' E
 phase=${1:-}
 image=${2:-}
 case "$phase" in
-    boot|fresh|enroll|seed|verify|write|stock|direct|relabel|config|profile|failure|stage-bad-boot|check-bad-boot) ;;
+    boot|fresh|enroll|seed|verify|write|stock|direct|socket-recreate|relabel|config|profile|failure|stage-bad-boot|check-bad-boot) ;;
     *) printf 'Usage: %s PHASE IMAGE@sha256:DIGEST [FAILURE_CASE]\n' "$0" >&2; exit 2 ;;
 esac
 
@@ -124,6 +124,29 @@ boot_health() {
     fi
 }
 
+socket_directory_labels() {
+    local dir expected=system_u:object_r:var_run_t:s0
+    for dir in /nix/var/nix/daemon-socket /var/nix/var/nix/daemon-socket; do
+        [[ -d $dir && ! -L $dir ]]
+        [[ $(matchpathcon -n -m dir "$dir") == "$expected" ]]
+        [[ $(stat -c '%C' "$dir") == "$expected" ]]
+        matchpathcon -V "$dir"
+    done
+    [[ $(identity /nix/var/nix/daemon-socket) == "$(identity /var/nix/var/nix/daemon-socket)" ]]
+}
+
+socket_labels() {
+    local socket expected=system_u:object_r:var_run_t:s0
+    socket_directory_labels
+    for socket in /nix/var/nix/daemon-socket/socket /var/nix/var/nix/daemon-socket/socket; do
+        [[ -S $socket && ! -L $socket ]]
+        [[ $(matchpathcon -n -m socket "$socket") == "$expected" ]]
+        [[ $(stat -c '%C' "$socket") == "$expected" ]]
+        matchpathcon -V "$socket"
+    done
+    [[ $(identity /nix/var/nix/daemon-socket/socket) == "$(identity /var/nix/var/nix/daemon-socket/socket)" ]]
+}
+
 boot() {
     local prepared mounted tmpfiles socket unit
     storage
@@ -131,6 +154,7 @@ boot() {
     active nix-daemon.socket
     [[ $(property nix-daemon.socket ConditionResult) == yes ]]
     [[ -S /nix/var/nix/daemon-socket/socket && -d /nix/var/nix/builds ]]
+    socket_labels
     prepared=$(property nix-storage-prepare.service ExecMainExitTimestampMonotonic)
     mounted=$(property nix.mount ActiveEnterTimestampMonotonic)
     tmpfiles=$(property systemd-tmpfiles-setup.service ActiveEnterTimestampMonotonic)
@@ -154,14 +178,36 @@ trusted_as() {
         jq -e --argjson expected "$2" '.trusted == $expected'
 }
 
-deny_client() {
-    local out
-    if out=$(as_user "$1" nix --store daemon store info --json 2>&1); then
-        die "$1 was authorized"
+deny_client() (
+    local user=$1 tmp cursor rc journal attempt
+    tmp=$(mktemp -d /run/aurora-nix-denial.XXXXXX)
+    trap 'rm -rf -- "$tmp"' EXIT
+    # A boot-wide cursor works even before the daemon has written any messages.
+    journalctl --sync
+    cursor=$(journalctl -b -n 1 --show-cursor --no-pager -o cat | sed -n 's/^-- cursor: //p')
+    [[ -n $cursor && $cursor != *$'\n'* ]] || die "could not establish a fresh journal cursor"
+    if as_user "$user" timeout 30s nix --store daemon store info --json >"$tmp/stdout" 2>"$tmp/stderr"; then
+        die "$user was authorized"
+    else
+        rc=$?
     fi
-    printf '%s\n' "$out"
-    grep -F 'is not allowed to connect to the Nix daemon' <<< "$out" >/dev/null
-}
+    printf 'Denied client %s exit status: %s\nstdout:\n' "$user" "$rc"
+    cat "$tmp/stdout"
+    printf '\nstderr:\n'
+    cat "$tmp/stderr"
+    (( rc > 0 && rc < 124 )) || die "$user client timed out or failed to execute"
+    for attempt in {1..5}; do
+        journalctl --sync
+        journal=$(journalctl -b -u nix-daemon.service --after-cursor="$cursor" --no-pager -o cat)
+        if grep -F "user '$user' is not allowed to connect to the Nix daemon" <<< "$journal" >/dev/null; then
+            printf '%s\n' "$journal"
+            exit 0
+        fi
+        [[ $attempt == 5 ]] || sleep 1
+    done
+    printf '%s\n' "$journal"
+    die "no fresh daemon authorization rejection for $user"
+)
 
 access() {
     getent group nix-users nixbld
@@ -318,6 +364,7 @@ profile_lifecycle() {
 labels() {
     local rel
     matchpathcon -V /nix /var/nix
+    socket_labels
     for rel in store var/nix/db/db.sqlite var/nix/daemon-socket/socket; do
         [[ $(matchpathcon -n "/nix/$rel") == "$(matchpathcon -n "/var/nix/$rel")" ]]
         matchpathcon -V "/nix/$rel" "/var/nix/$rel"
@@ -363,6 +410,7 @@ recover() {
     storage
     systemd-tmpfiles --create nix-filesystem.conf nix-daemon.conf
     systemctl start nix-daemon.socket
+    socket_labels
     access
     functional
 }
@@ -452,13 +500,79 @@ failure() {
 }
 
 activation() {
+    socket_labels
     systemctl stop nix-daemon.socket nix-daemon.service
     systemctl start nix-daemon.service
     active nix-daemon.service
     inactive nix-daemon.socket
+    socket_labels
     access
+    # Do not remove or relabel any stale inode: systemd must recover natively.
     systemctl stop nix-daemon.service
     systemctl start nix-daemon.socket
+    active nix-daemon.socket
+    inactive nix-daemon.service
+    socket_labels
+    access
+    active nix-daemon.service
+    socket_labels
+}
+
+recreate_socket_directory() {
+    local dir=/nix/var/nix/daemon-socket saved listeners
+    [[ -s $state/hello ]] || die "seed the VM and capture a known-good vm snapshot first"
+    mount_identity
+    socket_labels
+    # Quiesce workloads and other clients before invoking this phase.
+    systemctl stop nix-daemon.socket nix-daemon.service
+    inactive nix-daemon.socket
+    inactive nix-daemon.service
+    listeners=$(ss -H -xl)
+    if grep -F '/nix/var/nix/daemon-socket/socket' <<< "$listeners"; then
+        die "a Nix daemon listener remains active"
+    fi
+    saved=$(mktemp -d /nix/var/nix/.aurora-nix-socket.XXXXXX)
+    printf 'Preserving original socket directory at %s/original\n' "$saved"
+    mv -T -- "$dir" "$saved/original"
+    [[ ! -e $dir && ! -L $dir ]]
+    systemd-tmpfiles --create --prefix="$dir" nix-daemon.conf
+    # Assert the native creation label before socket activation or any relabel.
+    socket_directory_labels
+    [[ $(stat -c '%u:%g %a' "$dir") == '0:0 755' ]]
+    [[ ! -e $dir/socket && ! -L $dir/socket ]]
+    systemctl start nix-daemon.socket
+    active nix-daemon.socket
+    inactive nix-daemon.service
+    socket_labels
+    access
+    functional
+    # Only discard the expected stale socket and empty saved directory.
+    if [[ -S $saved/original/socket && ! -L $saved/original/socket ]]; then
+        rm -- "$saved/original/socket"
+    fi
+    rmdir -- "$saved/original" "$saved"
+}
+
+relabel_socket_paths() {
+    local dir path
+    # The socket unit owns the listener; leave the service stopped and clients quiesced.
+    active nix-daemon.socket
+    systemctl stop nix-daemon.service
+    inactive nix-daemon.service
+    socket_labels
+    for dir in /nix/var/nix/daemon-socket /var/nix/var/nix/daemon-socket; do
+        for path in "$dir" "$dir/socket"; do
+            chcon -t default_t "$path"
+            [[ $(stat -c '%C' "$path") == *:default_t:* ]]
+            restorecon -Fv "$path"
+            socket_labels
+        done
+    done
+    active nix-daemon.socket
+    inactive nix-daemon.service
+    access
+    active nix-daemon.service
+    socket_labels
 }
 
 config_cases() (
@@ -552,6 +666,7 @@ case "$phase" in
         check_roots /var/nix
         ;;
     direct) activation ;;
+    socket-recreate) recreate_socket_directory ;;
     relabel)
         probe=$(mktemp /nix/.aurora-nix-test-label.XXXXXX)
         for alias in "$probe" "/var/nix/${probe##*/}"; do
@@ -561,6 +676,7 @@ case "$phase" in
         done
         rm -- "$probe"
         labels
+        relabel_socket_paths
         functional
         ;;
     config) config_cases; access ;;

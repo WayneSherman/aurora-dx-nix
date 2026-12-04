@@ -12,8 +12,8 @@ evaluates the committed flake. It has no publication credentials or VM duties.
   path readable by its test users, for example `/var/tmp/aurora-nix-acceptance`.
   Keep the directory root-owned. Use the dedicated test VM with its own administrator,
   network access to GitHub and cache.nixos.org, and console access for boot
-  failures. The guest uses Fedora's Bash, jq, util-linux, systemd, RPM and SELinux
-  tools. Restore the appropriate clean vm snapshot before each disruptive scenario.
+  failures. The guest uses Fedora's Bash, jq, util-linux, coreutils, iproute,
+  systemd, RPM and SELinux tools. Restore the appropriate clean vm snapshot before each disruptive scenario.
 - The fixture uses the Nixpkgs 26.05 channel with its initial lock taken verbatim
   from the [Home Manager release-26.05 lock][lock]. Only the Nixpkgs input is
   used. Renovate's Nix manager tracks subsequent updates. Require the
@@ -50,12 +50,15 @@ podman run --rm --entrypoint /usr/bin/systemd-analyze "$built_image" verify \
   acceptance. For compatibility testing, use two reviewed, independently
   verified digests with the intended Nix versions and record their actual
   versions.
-- Apply the approved repository-scoped `sigstoreSigned` policy. Use the
-  [project test runbook][trust] for the key and registry discovery setup. Extend
-  both policies to the exact Desktop package name with the same public key and
-  configure the guest's `/etc/ostree/auth.json` with the owner-provided GitHub
-  classic PAT scoped to `read:packages`. Use `bootc switch --enforce-container-sigpolicy "$candidate"` for the
-  initial switch and repeat with the second immutable digest for update tests.
+- Follow the [project test runbook][trust] to preview and apply
+  `prepare-test-workstation.sh` with the trusted project public key and verified
+  digest. The script configures the repository-scoped signature policy and
+  signature discovery for both project packages; do not extend them manually.
+  Follow the [standard private registry authentication procedure][auth] and
+  verify authenticated access before switching. Confirm pinned stock recovery,
+  disabled automatic updates and no competing staged deployment. Use
+  `bootc switch --enforce-container-sigpolicy "$candidate"` for the initial
+  switch and repeat with the second immutable digest for update tests.
   Save staging output and reboot. Record the booted digest and
   `containerPolicy` mode from `bootc status --json` at each stage.
 
@@ -93,14 +96,15 @@ sudo bash "$guest_test" fresh "$candidate"
 sudo bash "$guest_test" enroll "$candidate"
 sudo bash "$guest_test" seed "$candidate"
 sudo bash "$guest_test" direct "$candidate"
+sudo bash "$guest_test" socket-recreate "$candidate"
 sudo bash "$guest_test" profile "$candidate"
 sudo bash "$guest_test" relabel "$candidate"
 ~~~
 
 | Checkpoint | Phases and required evidence |
 | --- | --- |
-| First candidate boot from the baseline | Run `fresh` before using any Nix client or creating fixture users. It checks mount identity and writability, root metadata, actual boot ordering, socket state and native parents. The daemon is still inactive and the database is absent. Record the first boot ID, then run `enroll` and `seed`. |
-| Function and security | `seed` starts from an absent fixture path, uses zero local build jobs for the cache object, verifies its signature and forces a unique local derivation with an accessible host sentinel hidden from the builder. It enters the locked dev shell, executes Hello and records a profile and roots. `direct` repeats peer authorization with the socket unit stopped. Verify the actual directory and socket labels are `var_run_t` in both activation modes and that the socket unit can restart after direct daemon shutdown. `profile` exercises profile removal, root replacement/removal and rooted state after native GC. `relabel` tests an actual context repair through each path. |
+| First candidate boot from the baseline | Run `fresh` before using any Nix client or creating fixture users. It checks mount identity and writability, root metadata, actual boot ordering, socket state, explicit socket directory/endpoint contexts through both aliases and native parents. The daemon is still inactive and the database is absent. Record the first boot ID, then run `enroll` and `seed`. |
+| Function and security | `seed` starts from an absent fixture path, uses zero local build jobs for the cache object, verifies its signature and forces a unique local derivation with an accessible host sentinel hidden from the builder. It enters the locked dev shell, executes Hello and records a profile and roots. `direct` verifies peer authorization and explicit `var_run_t` directory/socket contexts in both activation modes, including socket-unit restart after direct daemon shutdown without manual cleanup. `socket-recreate` verifies native directory recreation, context and metadata before socket activation, then authorization and functionality. `profile` exercises profile removal, root replacement/removal and rooted state after native GC. `relabel` retains the regular-file repair test and verifies exact directory and endpoint context repair through both aliases. |
 | Reboot | Reboot and run `verify`. Assert a different boot ID. Check the store/database, profile and roots, IDs, labels, native shell behavior and effective authorization. |
 | Nix-enabled update | Stage the second reviewed digest under the signature policy, verify staging and reboot. Run `verify` against the new digest before changes, then `write` to create a local build root and profile with the newer Nix. Reboot again and run `verify` against the new digest. |
 | Nix-enabled rollback | Use native `bootc rollback`, reboot, and run `verify` against the original candidate. It checks that older Nix can read profiles and roots written by newer Nix. Run `profile` and exercise a local build again to verify older-version writes. Record database schema, RPM/Nix versions and observed supported limits. Leave an incompatible store intact for recovery. |
@@ -117,7 +121,27 @@ and the accepted stock deployment should remain pinned.
 
 Do not restore a vm snapshot within a sequence intended to verify native update, rollback or persistence. Export evidence before restoring the guest. Follow the [project test runbook][trust] for vm snapshot coverage, capacity and isolation requirements.
 
-For the SELinux correction, verify native tmpfiles recreation of the absent socket directory with `var_run_t` (without a manual relabel), both aliases' actual and expected directory/socket labels, and scoped relabel recovery through each alias. Perform these checks on the image-managed policy without manually adding file-context rules. Capture client stdout separately from stderr; an unauthorized connection reset requires corroboration by a fresh daemon journal entry identifying the rejected account. The expected nonempty mountpoint warning is acceptable only with the empty RPM-owned directory skeleton and no hidden mutable state.
+Perform the SELinux checks on the image-managed policy without manually adding
+file-context rules. Before `direct`, `socket-recreate` and `relabel`, quiesce
+all Nix clients and workloads; use the dedicated snapshot VM with no concurrent
+Nix use. Run each disruptive phase from an appropriate healthy, seeded vm
+snapshot. `socket-recreate` preserves the original directory under a unique
+sibling path printed in its log, uses the scoped native tmpfiles rule, and
+checks the new directory before starting the socket. It removes only the
+expected stale socket and empty saved directory after success. On failure,
+retain the saved directory and evidence; restore the vm snapshot rather than
+continuing with an unverified socket state. `relabel` temporarily changes
+individual contexts while the socket unit is active and the daemon service is
+stopped; no other clients may connect. It restores each path non-recursively
+and confirms both aliases before proceeding. A failed assertion may leave a
+wrong context; export evidence and restore the vm snapshot.
+
+Authorization checks preserve stdout and stderr separately. A denied client
+must exit unsuccessfully without a timeout or execution failure and have a
+fresh daemon journal entry identifying that exact account after the recorded
+cursor; an old journal entry or generic connection reset is not sufficient.
+The expected nonempty mountpoint warning is acceptable only with the empty
+RPM-owned directory skeleton and no hidden mutable state.
 
 ## Failure and recovery procedures
 
@@ -212,5 +236,6 @@ sudo bash "$guest_test" check-bad-boot "$candidate"
 [plan]: https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/plans/plan-nix-integration.md#6-test-authoring-and-execution
 [design]: https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/architecture/nix-integration-implementation-design.md
 [trust]: https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/development/tests/README.md
+[auth]: https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/specifications/test-image-customization.md#owner-configuration
 [baseline]: https://github.com/WayneSherman/aurora-dx-nix-design/blob/0b9b1bd7c72033bfa837c60b9fd0dadd45ed1238/development/tests/2026-11-30-baseline-acceptance.md
 [lock]: https://github.com/nix-community/home-manager/blob/8427ce843886296bcba163ed3c6ed4368a676362/flake.lock
