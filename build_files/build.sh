@@ -48,6 +48,20 @@ nix_context=$(matchpathcon -n /nix)
 backing_context=$(matchpathcon -n -m dir /var/nix)
 test "$nix_context" = "$backing_context"
 
+# Scope runtime labels to the daemon socket directory and exact socket inode.
+# Direct Nix activation inherits the directory type; systemd also uses the
+# socket file-context mapping when binding or replacing the listener.
+socket_dir=/var/nix/var/nix/daemon-socket
+semanage fcontext -N -a -f d -t var_run_t "$socket_dir"
+semanage fcontext -N -a -f s -t var_run_t "$socket_dir/socket"
+for dir in "$socket_dir" /nix/var/nix/daemon-socket; do
+    test "$(matchpathcon -n -m dir "$dir")" = 'system_u:object_r:var_run_t:s0'
+    test "$(matchpathcon -n -m socket "$dir/socket")" = 'system_u:object_r:var_run_t:s0'
+    test "$(matchpathcon -n -m file "$dir/socket")" = "$backing_context"
+    test "$(matchpathcon -n -m socket "$dir/scope-probe")" = "$backing_context"
+    test "$(matchpathcon -n -m dir "${dir%/*}")" = "$backing_context"
+done
+
 systemctl --root=/ enable nix.mount nix-daemon.socket
 test "$(systemctl --root=/ is-enabled nix.mount)" = enabled
 test "$(systemctl --root=/ is-enabled nix-daemon.socket)" = enabled

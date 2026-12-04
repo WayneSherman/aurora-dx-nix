@@ -25,7 +25,8 @@ evaluates the committed flake. It has no publication credentials or VM duties.
   pinned base verification in `build.yml`, the native `just build` and rechunk
   path, and the Containerfile's `bootc container lint`. Retain the DNF transaction
   and RPM NEVRA inventory from `build.sh`. Confirm approved repository origins,
-  RPM signature enforcement, empty image-backed `/nix` with ownership/mode,
+  RPM signature enforcement, image-backed `/nix` empty of mutable state (retain
+  the RPM-owned directory skeleton), correct ownership/mode,
   no baked-in `/var/nix`, expected policy contexts, vendor config/units and
   offline enablement. Run the following against the exact built image before
   signing (and use the guest `boot` phase for the live unit transaction):
@@ -99,7 +100,7 @@ sudo bash "$guest_test" relabel "$candidate"
 | Checkpoint | Phases and required evidence |
 | --- | --- |
 | First candidate boot from the baseline | Run `fresh` before using any Nix client or creating fixture users. It checks mount identity and writability, root metadata, actual boot ordering, socket state and native parents. The daemon is still inactive and the database is absent. Record the first boot ID, then run `enroll` and `seed`. |
-| Function and security | `seed` starts from an absent fixture path, uses zero local build jobs for the cache object, verifies its signature and forces a unique local derivation with an accessible host sentinel hidden from the builder. It enters the locked dev shell, executes Hello and records a profile and roots. `direct` repeats peer authorization with the socket unit stopped. `profile` exercises profile removal, root replacement/removal and rooted state after native GC. `relabel` tests an actual context repair through each path. |
+| Function and security | `seed` starts from an absent fixture path, uses zero local build jobs for the cache object, verifies its signature and forces a unique local derivation with an accessible host sentinel hidden from the builder. It enters the locked dev shell, executes Hello and records a profile and roots. `direct` repeats peer authorization with the socket unit stopped. Verify the actual directory and socket labels are `var_run_t` in both activation modes and that the socket unit can restart after direct daemon shutdown. `profile` exercises profile removal, root replacement/removal and rooted state after native GC. `relabel` tests an actual context repair through each path. |
 | Reboot | Reboot and run `verify`. Assert a different boot ID. Check the store/database, profile and roots, IDs, labels, native shell behavior and effective authorization. |
 | Nix-enabled update | Stage the second reviewed digest under the signature policy, verify staging and reboot. Run `verify` against the new digest before changes, then `write` to create a local build root and profile with the newer Nix. Reboot again and run `verify` against the new digest. |
 | Nix-enabled rollback | Use native `bootc rollback`, reboot, and run `verify` against the original candidate. It checks that older Nix can read profiles and roots written by newer Nix. Run `profile` and exercise a local build again to verify older-version writes. Record database schema, RPM/Nix versions and observed supported limits. Leave an incompatible store intact for recovery. |
@@ -115,6 +116,8 @@ before using native rollback, since only one rollback slot may be available
 and the accepted stock deployment should remain pinned.
 
 Do not restore a vm snapshot within a sequence intended to verify native update, rollback or persistence. Export evidence before restoring the guest. Follow the [project test runbook][trust] for vm snapshot coverage, capacity and isolation requirements.
+
+For the SELinux correction, verify native tmpfiles recreation of the absent socket directory with `var_run_t` (without a manual relabel), both aliases' actual and expected directory/socket labels, and scoped relabel recovery through each alias. Perform these checks on the image-managed policy without manually adding file-context rules. Capture client stdout separately from stderr; an unauthorized connection reset requires corroboration by a fresh daemon journal entry identifying the rejected account. The expected nonempty mountpoint warning is acceptable only with the empty RPM-owned directory skeleton and no hidden mutable state.
 
 ## Failure and recovery procedures
 

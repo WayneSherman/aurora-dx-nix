@@ -43,7 +43,10 @@ label. Path assertions reject files and symlinks, including dangling symlinks.
 The rules apply only to the backing directory itself. Treat incompatible or
 untrusted existing contents as a recovery case.
 
-The mount makes `/var/nix` available at `/nix` at boot. Fedora's sysusers and
+The mount makes `/var/nix` available at `/nix` at boot. The image retains the
+empty RPM-owned directory skeleton under `/nix`, so systemd may report that
+the mountpoint is not empty. This is expected when no mutable Nix state or
+store objects are hidden by the bind mount. Fedora's sysusers and
 tmpfiles definitions provide the build accounts and required state parents.
 Nix initializes its store and database when needed. Both vendor activation
 units retain their path requirements and writability condition. Their
@@ -62,11 +65,21 @@ The image supplies three configuration exceptions under `/etc`.
 | `/etc/systemd/system/*.wants/` | Offline systemd enablement links for the mount and socket. |
 | `/etc/selinux/targeted/` | Fedora's policy store and context outputs. The build applies an equivalence from the `/nix` alias to `/var/nix` with `semanage fcontext -N -a -e /var/nix /nix`. |
 
-On the pinned policy, the mapping resolves both names to `var_t` for the
-root, store, representative executable, database, and socket paths. The Nix
-and daemon executable contexts remain `bin_t`. The booted image must still
-demonstrate usable labels under SELinux enforcing, including the underlying
-unmounted `/nix`, the mounted aliases, and relabeling through both names.
+On the pinned policy, the equivalence resolves both names to `var_t` for the
+root, store, representative store executable and database paths. Two additional
+file-context mappings assign `var_run_t` to the exact directory
+`/var/nix/var/nix/daemon-socket` (directory type only) and its `socket` endpoint
+(socket type only). The equivalence applies the same mappings through `/nix`.
+The build verifies both aliases and the scope of the rules. Nix and daemon
+executable contexts remain `bin_t`.
+
+Exploratory testing on the installed candidate established that a socket-only
+mapping permits systemd socket creation but leaves direct daemon creation with
+`var_t`, preventing systemd from unlinking the stale inode. With both mappings,
+vendor tmpfiles recreates the directory with the expected label, both activation
+paths work, and reboot and authorization checks pass. These were local policy
+changes; verify their image-managed deployment, relabeling, fresh initialization,
+update and native rollback before acceptance.
 
 The daemon permits root and members of `nix-users`, with trusted status
 reserved for root. Sysusers defines `nix-users` as an empty system group
