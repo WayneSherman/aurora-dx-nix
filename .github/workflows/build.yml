@@ -4,21 +4,37 @@ on:
   push:
     branches:
       - main
-    paths-ignore:
-      - '**/README.md'
+      - test-image
+    # Build only for OCI image inputs or build/publishing infrastructure.
+    paths:
+      - 'Containerfile'
+      - 'Justfile'
+      - '**/*.just'
+      - 'image-template.env'
+      - '.containerignore'
+      - '.dockerignore'
+      - 'build_files/**'
+      - 'system_files/**'
+      - 'keys/**'
+      - 'cosign.pub'
+      - '.github/workflows/build.yml'
+      - '.github/scripts/check-private-ghcr.sh'
+      - '.github/actions/**'
   workflow_dispatch:
 
 env:
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # do not edit
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref || github.run_id }}-${{ inputs.brand_name}}-${{ inputs.stream_name }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/test-image' }}
 
 jobs:
   build_push:
     name: Build and push image
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/test-image')
     environment: image-publishing
     runs-on: ubuntu-26.04
 
@@ -67,15 +83,33 @@ jobs:
       - name: Default Tag
         id: gen-default-tag
         run: |
-          DEFAULT_TAG=$(just generate-default-tag)
+          if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
+            DEFAULT_TAG=test
+          else
+            DEFAULT_TAG=$(just generate-default-tag)
+          fi
+          echo "DEFAULT_TAG=${DEFAULT_TAG}" >> "$GITHUB_ENV"
 
-          echo "DEFAULT_TAG=${DEFAULT_TAG}" >> $GITHUB_ENV
-
-      - name: Prepare environment
+      - name: Set publishing destination
+        shell: bash
         run: |
-          # Lowercase the image uri https://github.com/macbre/push-to-ghcr/issues/12
-          echo "IMAGE_REGISTRY=${IMAGE_REGISTRY,,}" >> ${GITHUB_ENV}
-          echo "IMAGE_NAME=${IMAGE_NAME,,}" >> ${GITHUB_ENV}
+          set -euo pipefail
+          image_name=${IMAGE_NAME,,}
+          case "$GITHUB_REF" in
+            refs/heads/main) publish_image="${IMAGE_REGISTRY,,}/$image_name" ;;
+            refs/heads/test-image) publish_image=ghcr.io/waynesherman/aurora-dx-nix-test ;;
+            *) printf 'Unexpected publishing ref: %s\n' "$GITHUB_REF" >&2; exit 1 ;;
+          esac
+          {
+            printf 'IMAGE_NAME=%s\n' "$image_name"
+            printf 'PUBLISH_IMAGE=%s\n' "$publish_image"
+          } >> "$GITHUB_ENV"
+
+      # Check early so a public destination does not waste a full image build.
+      - name: Check test package privacy before build
+        if: github.ref == 'refs/heads/test-image'
+        shell: bash
+        run: bash .github/scripts/check-private-ghcr.sh "$PUBLISH_IMAGE"
 
       # This actually builds the container image
       - name: Build Image
@@ -103,16 +137,32 @@ jobs:
       #      ${IMAGE_NAME} \
       #      ${DEFAULT_TAG}
 
+      - name: Check image packages before publication
+        shell: bash
+        run: |
+          set -euo pipefail
+          packages=$(podman run --rm --pull=never --network=none --entrypoint /usr/bin/rpm \
+            "$IMAGE_NAME:$DEFAULT_TAG" -qa --qf '%{NAME}\n')
+          if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
+            if ! grep -Fxq chatgpt <<< "$packages"; then
+              echo 'ChatGPT Desktop is missing from the test image.' >&2
+              exit 1
+            fi
+          elif grep -Fxq chatgpt <<< "$packages"; then
+            echo 'A public release image contains ChatGPT Desktop.' >&2
+            exit 1
+          fi
+
       - name: Generate Build Tags
         id: gen-build-tags
+        shell: bash
         run: |
-          alias_tags="$(just generate-build-tags \
-                        ${IMAGE_NAME} \
-                        ${DEFAULT_TAG})"
-
-          echo "Tags for this Action..."
-          echo "${alias_tags}"
-          echo "alias_tags=${alias_tags}" >> $GITHUB_OUTPUT
+          if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
+            alias_tags="test-$(date -u +%Y%m%d)-${GITHUB_SHA}"
+          else
+            alias_tags=$(just generate-build-tags "$IMAGE_NAME" "$DEFAULT_TAG")
+          fi
+          echo "alias_tags=${alias_tags}" >> "$GITHUB_OUTPUT"
 
       - name: Tag Image
         id: tag-images
@@ -124,38 +174,39 @@ jobs:
             "${DEFAULT_TAG}" \
             "${ALIAS_TAGS}"
 
-      # These `if` statements are so that pull requests for your custom images do not make it publish any packages under your name without you knowing
-      # They also check if the runner is on the default branch so that things like the merge queue (if you enable it), are going to work
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Check test package privacy before push
+        if: github.ref == 'refs/heads/test-image'
+        shell: bash
+        run: bash .github/scripts/check-private-ghcr.sh "$PUBLISH_IMAGE"
+
       - name: Push To GHCR
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         id: push-image
         env:
           ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
         run: |
           set -euox pipefail
           for tag in ${ALIAS_TAGS}; do
-            podman push --digestfile=/tmp/digestfile ${IMAGE_NAME}:${tag} ${IMAGE_REGISTRY}/${IMAGE_NAME}:${tag}
+            podman push --digestfile=/tmp/digestfile "$IMAGE_NAME:$tag" "$PUBLISH_IMAGE:$tag"
           done
 
           digest=$(< /tmp/digestfile)
 
           echo "digest=${digest}" >> $GITHUB_OUTPUT
 
-      # This section is optional and only needs to be enabled if you plan on distributing
-      # your project for others to consume. You will need to create a public and private key
-      # using Cosign and save the private key as a repository secret in Github for this workflow
-      # to consume. For more details, review the image signing section of the README.
+      - name: Check test package privacy after push
+        if: github.ref == 'refs/heads/test-image'
+        shell: bash
+        run: bash .github/scripts/check-private-ghcr.sh "$PUBLISH_IMAGE"
+
+      # The private key is supplied only to this step by image-publishing.
       - name: Sign container image
-        id: sign-image
-        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
           COSIGN_EXPERIMENTAL: false
           COSIGN_PRIVATE_KEY: ${{ secrets.SIGNING_SECRET }}
@@ -165,6 +216,39 @@ jobs:
           # https://github.com/containers/container-libs/issues/388
           # https://github.com/coreos/rpm-ostree/issues/5509
           # use old bundle format, so we can use newer cosign 3.X.X instead of 2.X.X
-          cosign sign -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY ${IMAGE_REGISTRY}/${IMAGE_NAME}@${DIGEST}
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          cosign sign -y --new-bundle-format=false --use-signing-config=false \
+            --key env://COSIGN_PRIVATE_KEY "$PUBLISH_IMAGE@$DIGEST"
           echo "BOOTSTRAP_PUBLISHED_DIGEST=${DIGEST}"
 
+      - name: Verify published digest
+        env:
+          DIGEST: ${{ steps.push-image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign verify --new-bundle-format=false --key cosign.pub \
+            "$PUBLISH_IMAGE@$DIGEST"
+          base=$(awk '$1 == "FROM" && $2 ~ /^ghcr[.]io\/ublue-os\/aurora-dx:stable@sha256:/ {print $2}' Containerfile)
+          {
+            printf 'Source: `%s`\n\n' "$GITHUB_SHA"
+            printf 'Base: `%s`\n\n' "$base"
+            printf 'Verified image: `%s@%s`\n' "$PUBLISH_IMAGE" "$DIGEST"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Update test alias
+        if: github.ref == 'refs/heads/test-image'
+        env:
+          DIGEST: ${{ steps.push-image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          head=$(git ls-remote --exit-code origin refs/heads/test-image | cut -f1)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo 'A newer test-image revision exists; leaving :test unchanged.'
+            exit 0
+          fi
+          bash .github/scripts/check-private-ghcr.sh "$PUBLISH_IMAGE"
+          authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+          skopeo copy --preserve-digests --authfile "$authfile" \
+            "docker://$PUBLISH_IMAGE@$DIGEST" "docker://$PUBLISH_IMAGE:test"
+          [[ $(skopeo inspect --authfile "$authfile" --no-tags --format '{{.Digest}}' "docker://$PUBLISH_IMAGE:test") == "$DIGEST" ]]
