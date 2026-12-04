@@ -118,34 +118,6 @@ jobs:
       #      ${IMAGE_NAME} \
       #      ${DEFAULT_TAG}
 
-      - name: Generate Build Tags
-        id: gen-build-tags
-        shell: bash
-        run: |
-          if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
-            alias_tags="test-$(date -u +%Y%m%d)-${GITHUB_SHA}"
-          else
-            alias_tags=$(just generate-build-tags "$IMAGE_NAME" "$DEFAULT_TAG")
-          fi
-          echo "alias_tags=${alias_tags}" >> "$GITHUB_OUTPUT"
-
-      - name: Tag Image
-        id: tag-images
-        env:
-          ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
-        run: |
-          just tag-images \
-            "${IMAGE_NAME}" \
-            "${DEFAULT_TAG}" \
-            "${ALIAS_TAGS}"
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Check package and registry access before publication
         shell: bash
         run: |
@@ -173,6 +145,34 @@ jobs:
             echo 'A public release image contains ChatGPT Desktop.' >&2
             exit 1
           fi
+
+      - name: Generate Build Tags
+        id: gen-build-tags
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
+            alias_tags="test-$(date -u +%Y%m%d)-${GITHUB_SHA}"
+          else
+            alias_tags=$(just generate-build-tags "$IMAGE_NAME" "$DEFAULT_TAG")
+          fi
+          echo "alias_tags=${alias_tags}" >> "$GITHUB_OUTPUT"
+
+      - name: Tag Image
+        id: tag-images
+        env:
+          ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
+        run: |
+          just tag-images \
+            "${IMAGE_NAME}" \
+            "${DEFAULT_TAG}" \
+            "${ALIAS_TAGS}"
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push To GHCR
         id: push-image
