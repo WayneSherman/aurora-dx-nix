@@ -7,10 +7,17 @@ if (( EUID != 0 )) || [[ "${1-}" != ghcr.io/waynesherman/aurora-dx-nix-test@sha2
     printf 'Usage: run as root with the approved private candidate digest.\n' >&2
     exit 1
 fi
-exec unshare --mount --propagation private bash -s -- "$1" <<'TEST'
+if (( $# != 1 )) && { (( $# != 4 )) || [[ $2 != --live-rejection ]]; }; then
+    printf 'Usage: native-signature-checks.sh CANDIDATE [--live-rejection OTHER_SIGNED_REF OTHER_SOURCE_TAG]\n' >&2
+    exit 1
+fi
+exec unshare --mount --propagation private bash -s -- "$@" <<'TEST'
 set -euo pipefail
 
 candidate=$1
+live=${2-}
+other_signed=${3-}
+other_tag=${4-}
 private=ghcr.io/waynesherman/aurora-dx-nix-test
 public=ghcr.io/waynesherman/aurora-dx-nix
 production="$public@sha256:4e6dade581fd483936cb2697255c0ba160e74f65374c03bdb1ac85d684e14455"
@@ -59,6 +66,29 @@ probe() {
     cat "$store/result"
 }
 
+live_reject() {
+    local label=$1 expected=$2 rc=0 before after
+    shift 2
+    before=$(bootc status --json | jq -ce '
+      select(.status.staged == null and .status.rollbackQueued == false)
+      | {booted:.status.booted.image.imageDigest,staged:.status.staged,rollbackQueued:.status.rollbackQueued}')
+    timeout 45s "$@" > "$work/$label.log" 2>&1 || rc=$?
+    after=$(bootc status --json | jq -c '{booted:.status.booted.image.imageDigest,staged:.status.staged,rollbackQueued:.status.rollbackQueued}')
+    cat "$work/$label.log"
+    if [[ "$before" != "$after" || $rc -eq 0 || $rc -eq 124 ]] ||
+        ! grep -Eqi -- "$expected" "$work/$label.log"; then
+        printf 'FAIL live case %s (exit %s), state %s\n' "$label" "$rc" "$after" >&2
+        return 1
+    fi
+    printf 'PASS live %s rejected (exit %s); stage remains empty\n' "$label" "$rc"
+}
+
+live_switches() {
+    local label=$1 ref=$2 expected=$3
+    live_reject "$label-with-flag" "$expected" bootc switch --download-only --enforce-container-sigpolicy "$ref"
+    live_reject "$label-without-flag" "$expected" bootc switch --download-only "$ref"
+}
+
 probe accept private-signed "$candidate" private
 probe accept production-signed "$production" anonymous
 
@@ -66,6 +96,12 @@ jq --arg repo "$private" \
     '.transports.docker[$repo][0].keyPath = "/usr/lib/pki/containers/ublue-os.pub"' \
     "$work/approved-policy.json" > /etc/containers/policy.json
 probe reject wrong-key "$candidate" private 'cryptographic signature verification failed|invalid signature'
+if [[ "$live" == --live-rejection ]]; then
+    [[ "$other_signed" == "$private@sha256:"* && "$other_signed" != "$candidate" && "$other_tag" == test-* ]]
+    live_switches wrong-key "$other_signed" 'cryptographic signature verification failed|invalid signature'
+    live_reject upgrade-wrong-key 'cryptographic signature verification failed|invalid signature' \
+        bootc upgrade --download-only --tag "$other_tag"
+fi
 cp "$work/approved-policy.json" /etc/containers/policy.json
 
 # Pull real production bytes under a logical test-repository reference. The
@@ -73,6 +109,10 @@ cp "$work/approved-policy.json" /etc/containers/policy.json
 printf '[[registry]]\nprefix = "%s"\nlocation = "%s"\n' "$private" "$public" > "$work/mismatch.conf"
 CONTAINERS_REGISTRIES_CONF="$work/mismatch.conf" probe reject repository-mismatch \
     "$private@${production#*@}" anonymous 'signature.*(identity|repository)|rejected.*(identity|repository)'
+if [[ "$live" == --live-rejection ]]; then
+    CONTAINERS_REGISTRIES_CONF="$work/mismatch.conf" live_switches repository-mismatch \
+        "$private@${production#*@}" 'signature.*(identity|repository)|rejected.*(identity|repository)'
+fi
 
 # A small unsigned OCI manifest and its matching config need no image layers.
 # The registry does not serve or synthesize any signature attachments.
@@ -100,7 +140,7 @@ class Registry(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/v2/":
             self.reply(200, "application/json", b"{}")
-        elif self.path == "/v2/unsigned/manifests/" + digest:
+        elif self.path in {"/v2/unsigned/manifests/" + digest, "/v2/unsigned/manifests/signature-step4-unsigned"}:
             self.reply(200, manifest_type, manifest, digest)
         elif self.path == "/v2/unsigned/blobs/" + config_digest:
             self.reply(200, "application/octet-stream", config, config_digest)
@@ -134,4 +174,10 @@ skopeo --command-timeout 10s inspect --raw --no-creds --tls-verify=false "docker
 printf '[[registry]]\nprefix = "%s"\nlocation = "127.0.0.1:%s/unsigned"\ninsecure = true\n' "$private" "$port" > "$work/unsigned.conf"
 CONTAINERS_REGISTRIES_CONF="$work/unsigned.conf" probe reject unsigned \
     "$private@$unsigned_digest" anonymous 'signature was required, but no signature exists'
+if [[ "$live" == --live-rejection ]]; then
+    CONTAINERS_REGISTRIES_CONF="$work/unsigned.conf" live_switches unsigned \
+        "$private@$unsigned_digest" 'signature was required, but no signature exists'
+    CONTAINERS_REGISTRIES_CONF="$work/unsigned.conf" live_reject upgrade-unsigned \
+        'signature was required, but no signature exists' bootc upgrade --download-only --tag signature-step4-unsigned
+fi
 TEST
