@@ -2,6 +2,8 @@
 
 set -euo pipefail
 
+# Install repository-specific trust during the image build.
+# Leave Aurora's policy for all other repositories unchanged.
 production=ghcr.io/waynesherman/aurora-dx-nix
 test_image=ghcr.io/waynesherman/aurora-dx-nix-test
 policy=/usr/share/containers/policy.json
@@ -15,6 +17,8 @@ fail() {
     exit 1
 }
 
+# Use the approved public key only. A different key requires owner approval.
+# Reject an existing conflicting key rather than silently replacing it.
 [[ -f "$policy" && ! -L "$policy" ]] || fail "Expected vendor policy at $policy"
 [[ -f "$key_source" && -r "$key_source" ]] || fail "Cannot read $key_source"
 printf '%s  %s\n' "$key_sha256" "$key_source" | sha256sum --check --status \
@@ -24,6 +28,8 @@ if [[ -e "$key_path" || -L "$key_path" ]]; then
     cmp -s -- "$key_source" "$key_path" || fail "Existing public key conflicts at $key_path"
 fi
 
+# A higher-precedence policy would hide the vendor policy we install.
+# Check system and root-specific locations before modifying any files.
 root_home=$(getent passwd root | cut -d: -f6)
 [[ "$root_home" == /* ]] || fail "Cannot determine the root home directory"
 user_configs=("$root_home/.config/containers")
@@ -40,14 +46,19 @@ done
 # Keep the candidate on the same filesystem so the final rename is atomic.
 workdir=$(mktemp -d -- "${policy%/*}/.image-signing.XXXXXXXX")
 trap 'rm -rf -- "$workdir"' EXIT
+# Stage the discovery files that tell containers/image where to find signatures.
 for repo in "$production" "$test_image"; do
     printf 'docker:\n  %s:\n    use-sigstore-attachments: true\n' "$repo" \
         > "$workdir/${repo##*/}.yaml"
 done
 
+# Require a valid signature from the approved key for the same repository.
+# matchRepository permits different tags and digests within that repository.
 rule=$(jq -nc --arg key "$key_path" \
     '[{type: "sigstoreSigned", keyPath: $key, signedIdentity: {type: "matchRepository"}}]')
 candidate="$workdir/policy.json"
+# Check Aurora's expected policy structure and reject conflicting project rules.
+# Add only the two project entries; keep the existing Docker fallback.
 jq -e --arg production "$production" --arg test "$test_image" --argjson rule "$rule" '
     def conflicts($repo):
         if .key == $repo then .value != $rule
@@ -66,6 +77,8 @@ jq -e --arg production "$production" --arg test "$test_image" --argjson rule "$r
     end
 ' "$policy" > "$candidate"
 
+# Compare the old and new policies without the two project entries.
+# Any unrelated policy change is a build error.
 jq -es --arg production "$production" --arg test "$test_image" --argjson rule "$rule" '
     def without_projects: del(.transports.docker[$production], .transports.docker[$test]);
     length == 2
@@ -75,7 +88,8 @@ jq -es --arg production "$production" --arg test "$test_image" --argjson rule "$
     and (.[0] | without_projects) == (.[1] | without_projects)
 ' "$policy" "$candidate" > /dev/null || fail "Generated policy changed an inherited rule or lacks a required rule"
 
-# Let containers/image parse the original policy and each effective discovery set.
+# Validate with the same native parser used by container tools.
+# This catches invalid requirement types and discovery settings that JSON/YAML syntax alone cannot detect.
 python3 -I - "$policy" "$candidate" "$production" "$test_image" "${user_configs[@]}" <<'PYTHON'
 import os
 from pathlib import Path
@@ -103,6 +117,8 @@ probe_config.write_text(f'[[registry]]\nlocation = "{registry}"\nblocked = true\
 marker = f"Error: initializing source {image}: registry {registry} is blocked in "
 
 
+# A blocked-registry error confirms the parser reached the expected checkpoint.
+# Any other result fails validation, including an unexpected successful copy.
 def validate_native(policy_path, directory, profile):
     result = subprocess.run(
         [
@@ -124,6 +140,7 @@ def discovery_paths(kind, uid=None, user_dir=None):
     # take precedence over the common directory. A user directory comes last.
     files = {}
 
+    # Files with the same name are replaced by higher-precedence copies.
     def overlay(directory):
         files.update((path.name, path) for path in directory.glob("*.yaml") if not path.is_dir())
 
@@ -140,6 +157,7 @@ def discovery_paths(kind, uid=None, user_dir=None):
     return files
 
 
+# Even valid discovery configuration must not replace project trust settings.
 def check_project_paths(files):
     for name, path in files.items():
         if name in staged:
@@ -156,10 +174,12 @@ def check_project_paths(files):
 
 
 try:
+    # Check the inherited policy independently before testing the new configuration.
     empty = workdir / "empty"
     empty.mkdir()
     validate_native(policy, empty, "inherited policy")
 
+    # Allow an identical existing vendor file so the script can be run again.
     for name, path in staged.items():
         existing = vendor_discovery / name
         if existing.is_symlink() or (
@@ -167,6 +187,8 @@ try:
         ):
             raise ValueError(f"existing project discovery file differs: {existing}")
 
+    # Test each configuration view separately; unrelated users and modes
+    # do not share one combined set of discovery files.
     uids = {
         directory.name
         for config_dir in system_dirs
@@ -179,6 +201,7 @@ try:
     ]
     profiles.append(("rootless", discovery_paths("rootless")))
     profiles.extend((f"rootless UID {uid}", discovery_paths("rootless", uid)) for uid in sorted(uids))
+    # Present only the effective files to Skopeo, without changing system configuration.
     for index, (profile, files) in enumerate(profiles):
         effective = workdir / f"discovery-{index}"
         effective.mkdir()
@@ -190,6 +213,8 @@ except (OSError, ValueError, yaml.YAMLError) as error:
     raise SystemExit(f"Image signing configuration: {error}")
 PYTHON
 
+# All configuration checks passed. Install the public key and discovery files
+# with root ownership and read-only access for non-root users.
 install -d -o root -g root -m 0755 -- "${key_path%/*}" "$registry_dir"
 install -o root -g root -m 0644 -- "$key_source" "$key_path"
 install -o root -g root -m 0644 -- "$workdir"/*.yaml "$registry_dir/"
@@ -197,6 +222,7 @@ chown root:root -- "$candidate"
 chmod 0644 -- "$candidate"
 restorecon -F "${key_path%/*}" "$key_path" "$registry_dir" \
     "$registry_dir/aurora-dx-nix.yaml" "$registry_dir/aurora-dx-nix-test.yaml" "$candidate"
+# Replace the policy atomically, then verify the label at its final path.
 mv -fT -- "$candidate" "$policy"
 if selinuxenabled; then
     restorecon -F "$policy"

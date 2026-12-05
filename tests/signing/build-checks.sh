@@ -1,5 +1,7 @@
 #!/bin/bash
 
+# Exercise the build-time trust setup with small, controlled configurations.
+# These tests do not replace bootc deployment or signature verification tests.
 # Run as root on an Aurora-DX test VM, for example through the VM's root SSH alias.
 # The private mount namespace keeps test policy and discovery files off the host.
 set -euo pipefail
@@ -13,6 +15,8 @@ exec unshare --mount --propagation private bash -s -- "$source_dir" <<'TEST'
 set -euo pipefail
 
 source_dir=$1
+# Bind temporary directories over the real configuration paths inside this
+# namespace. The test can use the production script without altering host trust.
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 mkdir "$fixture"/{vendor,defaults,admin,pki,ctx,xdg}
@@ -31,6 +35,8 @@ production=ghcr.io/waynesherman/aurora-dx-nix
 test_image=ghcr.io/waynesherman/aurora-dx-nix-test
 key=/usr/lib/pki/containers/aurora-dx-nix.pub
 
+# Use a minimal valid Aurora-style policy with one unrelated repository.
+# This makes accidental changes to inherited rules easy to detect.
 cat > "$fixture/inherited.json" <<'JSON'
 {
   "default": [{"type": "reject"}],
@@ -49,6 +55,8 @@ run_setup() {
     bash "$fixture/ctx/signing.sh"
 }
 
+# Negative tests must fail for the expected reason, not an unrelated error.
+# Also prove that no policy replacement or trust file installation occurred.
 expect_rejection() {
     local description=$1 diagnostic=$2 identity digest
     identity=$(stat -c '%d:%i' "$policy")
@@ -69,6 +77,7 @@ expect_rejection() {
     printf 'PASS rejected %s before installation\n' "$description"
 }
 
+# Reject invalid policy requirements and ambiguous duplicate JSON fields.
 jq '.transports.docker["unrelated.example"] = [{"type": "unsupportedType"}]' \
     "$fixture/inherited.json" > "$policy"
 expect_rejection 'unsupported inherited requirement' 'Unknown policy requirement type'
@@ -80,6 +89,7 @@ printf '{"default":[{"type":"reject"}],"default":[{"type":"reject"}],"transports
 expect_rejection 'duplicate JSON fields' 'loading trust policy'
 cp "$fixture/inherited.json" "$policy"
 
+# Reject discovery files that are valid YAML but invalid for containers/image.
 printf 'docker: {unrelated.example: invalid}\n' > "$admin_registries/malformed.yaml"
 expect_rejection 'scalar discovery scope value' 'cannot unmarshal'
 printf 'docker: {unrelated.example: {use-sigstore-attachments: [true]}}\n' \
@@ -87,12 +97,14 @@ printf 'docker: {unrelated.example: {use-sigstore-attachments: [true]}}\n' \
 expect_rejection 'malformed discovery setting' 'cannot unmarshal'
 unlink "$admin_registries/malformed.yaml"
 
+# Different effective files must not declare the same repository scope.
 printf 'docker: {duplicate.example: {use-sigstore-attachments: true}}\n' > "$registry_dir/vendor.yaml"
 cp "$registry_dir/vendor.yaml" "$admin_registries/administrator.yaml"
 expect_rejection 'duplicate unrelated scope across different filenames' 'namespace "duplicate.example" defined both'
 unlink "$admin_registries/administrator.yaml"
 unlink "$registry_dir/vendor.yaml"
 
+# Protect project discovery from more-specific scopes and filename overrides.
 printf 'docker: {"%s:test": {use-sigstore-attachments: false}}\n' "$test_image" \
     > "$admin_registries/project-tag.yaml"
 expect_rejection 'more-specific project discovery scope' 'conflicting discovery scope'
@@ -111,10 +123,14 @@ printf 'docker: {mode.example: {}}\n' > /etc/containers/registries.rootful.d/roo
 printf 'docker: {mode.example: {}}\n' > /etc/containers/registries.rootless.d/rootless.yaml
 printf 'docker: {user.example: {}}\n' > /etc/containers/registries.rootless.d/1000/first.yaml
 printf 'docker: {user.example: {}}\n' > /etc/containers/registries.rootless.d/1001/second.yaml
+# A scope shared by independent UIDs is valid, but a duplicate within one
+# UID's effective configuration is not.
 cp /etc/containers/registries.rootless.d/1000/first.yaml /etc/containers/registries.rootless.d/common.yaml
 expect_rejection 'duplicate scope in a UID-specific view' 'namespace "user.example" defined both'
 unlink /etc/containers/registries.rootless.d/common.yaml
 
+# Positive test: valid overrides and independent views must allow installation.
+# Check that the policy was replaced and only the intended rules were added.
 policy_identity=$(stat -c '%d:%i' "$policy")
 run_setup
 test "$(stat -c '%d:%i' "$policy")" != "$policy_identity"
@@ -126,12 +142,14 @@ jq -es --arg p "$production" --arg t "$test_image" --arg k "$key" '
 ' "$fixture/inherited.json" "$policy" >/dev/null
 test "$(stat -c '%u:%g %a' "$policy")" = '0:0 644'
 printf 'PASS accepted same-name overrides and independent rootful, rootless, and UID views\n'
+# Verify the final policy label only on systems with SELinux enabled.
 if selinuxenabled; then
     test "$(stat -c '%C' "$policy")" = "$(matchpathcon -n "$policy")"
     printf 'PASS final policy SELinux context %s\n' "$(stat -c '%C' "$policy")"
 else
     printf 'SKIP SELinux context check because SELinux is disabled\n'
 fi
+# Run again to ensure the installed policy remains unchanged.
 cp "$policy" "$fixture/expected.json"
 run_setup
 cmp "$policy" "$fixture/expected.json"
