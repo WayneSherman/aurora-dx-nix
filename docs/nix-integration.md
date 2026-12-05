@@ -1,5 +1,9 @@
 # Fedora Nix integration
 
+**Status:** Nix integration accepted on 2026-12-04 for the tested public image
+digest below. Operational release approval and other workstation requirements
+remain separate.
+
 ## Build inputs
 
 The OS image installs Fedora's `nix` and `nix-daemon` RPMs at build-time.
@@ -168,10 +172,18 @@ reboot persistence, native rollback and return passed after recovery from
 a test-profile collision. ChatGPT Desktop was absent. The collision was
 a harness repeatability issue, not an OS image defect.
 
-This is VM compatibility evidence for the exact digest, not physical
-workstation or operational release approval. Clean initialization was
-tested on the corresponding private image, not separately on this public
-digest. Future changed package versions require targeted regression tests.
+The owner also accepted physical workstation testing of this exact public
+digest. Secure Boot, container signature-policy enforcement, SELinux enforcing,
+LUKS-backed writable Nix storage, socket activation, authorized untrusted daemon
+access, package execution and profile/enrollment persistence across reboot
+passed within the reported scope. Hardware and peripherals operated normally.
+The inherited remount service failure remained non-blocking.
+
+Clean initialization was tested on the corresponding private image, not
+separately on this public digest. The physical native rollback test was deferred;
+TPM2 + PIN unlocking was not applicable. This is Nix component acceptance,
+not operational release approval. Future changed package versions require
+targeted regression tests.
 
 ### Authorization and identity checks after deployment transitions
 
@@ -212,9 +224,19 @@ Before handing the system back to users:
   activation prevention and recovery passed. Do not force or lazily unmount
   merely to satisfy a test.
 
-These remain verification limits, not successful tests.
-Physical workstation acceptance and operational release approval remain
-separate.
+- **Physical native rollback and return:** deferred by the owner. Native
+  same-version VM transitions passed; retain a verified recovery deployment
+  and check authorization and labels after future physical transitions.
+- **Additional physical checks:** separate MOK enrollment, kernel/module
+  inventory, physical AVC audit, recovery unlocking and post-reboot digest
+  recheck were not evidenced. TPM2 + PIN was not applicable.
+- **Fresh installation and release controls:** fresh installation/media and
+  general negative image-signature tests remain separate. Operational
+  release approval is not implied by component acceptance.
+
+These are verification limits or deferred activities, not successful tests.
+Automatic store GC remains deferred pending operational retention and recovery
+policy.
 
 ## Integration tests
 
@@ -222,3 +244,12 @@ The [acceptance procedures](../tests/nix/README.md) cover the locked Nix
 fixture, dependency CI, Proxmox guest checks, and owner hardware
 acceptance. Use the exact reviewed source and approved signed candidate
 digests when collecting acceptance evidence.
+
+The repeatability correction in `vm-checks.sh` passed two consecutive `write`
+phases between successful `verify` phases on a live seeded VM. Each write built
+a new sandbox probe and removed obsolete entries, leaving exactly one active
+probe in the dedicated profile with the expected tracked root. The correction
+is test-only and does not change the accepted image. A separate reboot after
+the corrected writes and an injected profile-add failure were not retested on
+the live VM; retain these checks for future harness validation. The profile,
+root and marker are not a single atomic transaction.
