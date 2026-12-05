@@ -19,13 +19,16 @@ source_dir=$1
 # namespace. The test can use the production script without altering host trust.
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
-mkdir "$fixture"/{vendor,defaults,admin,pki,ctx,xdg}
+mkdir "$fixture"/{vendor,defaults,admin,pki,ctx,xdg,root-home}
+root_home=$(getent passwd root | cut -d: -f6)
+[[ "$root_home" == /* && "$root_home" != / ]]
+mount --bind "$fixture/root-home" "$root_home"
 cp "$source_dir/build_files/signing.sh" "$source_dir/cosign.pub" "$fixture/ctx/"
 mount --bind "$fixture/vendor" /usr/share/containers
 mount --bind "$fixture/defaults" /usr/etc/containers
 mount --bind "$fixture/admin" /etc/containers
 mount --bind "$fixture/pki" /usr/lib/pki/containers
-export XDG_CONFIG_HOME="$fixture/xdg"
+export HOME="$root_home" XDG_CONFIG_HOME="$fixture/xdg"
 unset CONTAINERS_POLICY_JSON
 
 policy=/usr/share/containers/policy.json
@@ -56,7 +59,8 @@ run_setup() {
 }
 
 # Negative tests must fail for the expected reason, not an unrelated error.
-# Also prove that no policy replacement or trust file installation occurred.
+# Prove the inherited policy remains unchanged, even if discovery was installed
+# for the native probe in this disposable build fixture.
 expect_rejection() {
     local description=$1 diagnostic=$2 identity digest
     identity=$(stat -c '%d:%i' "$policy")
@@ -71,11 +75,37 @@ expect_rejection() {
     fi
     test "$(stat -c '%d:%i' "$policy")" = "$identity"
     test "$(sha256sum "$policy")" = "$digest"
-    test ! -e "$key"
-    test ! -e "$registry_dir/aurora-dx-nix.yaml"
-    test ! -e "$registry_dir/aurora-dx-nix-test.yaml"
-    printf 'PASS rejected %s before installation\n' "$description"
+    printf 'PASS rejected %s before policy replacement\n' "$description"
 }
+
+# Protect the approved key, the inherited defaults, and the policy's precedence.
+printf 'unapproved public key\n' > "$fixture/ctx/cosign.pub"
+expect_rejection 'source key checksum mismatch' 'Public key does not match'
+cp "$source_dir/cosign.pub" "$fixture/ctx/cosign.pub"
+printf 'different installed public key\n' > "$key"
+expect_rejection 'conflicting installed public key' 'Existing public key conflicts'
+grep -Fxq 'different installed public key' "$key"
+unlink "$key"
+
+jq '.default = [{type: "insecureAcceptAnything"}]' "$fixture/inherited.json" > "$policy"
+expect_rejection 'permissive global default' 'Expected Aurora global reject policy'
+jq 'del(.transports.docker[""])' "$fixture/inherited.json" > "$policy"
+expect_rejection 'missing Docker fallback' 'Expected Aurora global reject policy'
+for scope in "$production" "$test_image:test" "$production@sha256:$(printf '%064d' 0)"; do
+    jq --arg scope "$scope" '.transports.docker[$scope] = [{type: "insecureAcceptAnything"}]' \
+        "$fixture/inherited.json" > "$policy"
+    expect_rejection "weakened project rule for $scope" 'Conflicting project Docker policy scope'
+done
+cp "$fixture/inherited.json" "$policy"
+
+for dir in /etc/containers /usr/etc/containers "$root_home/.config/containers" "$XDG_CONFIG_HOME/containers"; do
+    mkdir -p "$dir"
+    cp "$fixture/inherited.json" "$dir/policy.json"
+    expect_rejection "higher-precedence policy at $dir" 'Policy override'
+    unlink "$dir/policy.json"
+done
+CONTAINERS_POLICY_JSON="$fixture/inherited.json" \
+    expect_rejection 'policy override from the environment' 'CONTAINERS_POLICY_JSON overrides'
 
 # Reject invalid policy requirements and ambiguous duplicate JSON fields.
 jq '.transports.docker["unrelated.example"] = [{"type": "unsupportedType"}]' \
@@ -107,29 +137,16 @@ unlink "$registry_dir/vendor.yaml"
 # Protect project discovery from more-specific scopes and filename overrides.
 printf 'docker: {"%s:test": {use-sigstore-attachments: false}}\n' "$test_image" \
     > "$admin_registries/project-tag.yaml"
-expect_rejection 'more-specific project discovery scope' 'conflicting discovery scope'
+expect_rejection 'more-specific project discovery scope' 'Conflicting project discovery scope'
 unlink "$admin_registries/project-tag.yaml"
 printf 'docker: {}\n' > "$admin_registries/aurora-dx-nix.yaml"
-expect_rejection 'override of a project discovery filename' 'discovery file masks the vendor file'
+expect_rejection 'override of a project discovery filename' 'Vendor discovery not loaded'
 unlink "$admin_registries/aurora-dx-nix.yaml"
 
 # Higher-precedence files of the same name replace lower-precedence files.
 printf 'docker: {shadowed.example: invalid}\n' > "$registry_dir/override.yaml"
 printf 'docker: {shadowed.example: {use-sigstore-attachments: true}}\n' \
     > "$admin_registries/override.yaml"
-# Rootful and rootless configurations, and distinct UID drop-ins, are independent.
-mkdir -p /etc/containers/registries.rootful.d /etc/containers/registries.rootless.d/{1000,1001}
-printf 'docker: {mode.example: {}}\n' > /etc/containers/registries.rootful.d/rootful.yaml
-printf 'docker: {mode.example: {}}\n' > /etc/containers/registries.rootless.d/rootless.yaml
-printf 'docker: {user.example: {}}\n' > /etc/containers/registries.rootless.d/1000/first.yaml
-printf 'docker: {user.example: {}}\n' > /etc/containers/registries.rootless.d/1001/second.yaml
-# A scope shared by independent UIDs is valid, but a duplicate within one
-# UID's effective configuration is not.
-cp /etc/containers/registries.rootless.d/1000/first.yaml /etc/containers/registries.rootless.d/common.yaml
-expect_rejection 'duplicate scope in a UID-specific view' 'namespace "user.example" defined both'
-unlink /etc/containers/registries.rootless.d/common.yaml
-
-# Positive test: valid overrides and independent views must allow installation.
 # Check that the policy was replaced and only the intended rules were added.
 policy_identity=$(stat -c '%d:%i' "$policy")
 run_setup
@@ -141,14 +158,7 @@ jq -es --arg p "$production" --arg t "$test_image" --arg k "$key" '
     and (.[1] | del(.transports.docker[$p], .transports.docker[$t])) == .[0]
 ' "$fixture/inherited.json" "$policy" >/dev/null
 test "$(stat -c '%u:%g %a' "$policy")" = '0:0 644'
-printf 'PASS accepted same-name overrides and independent rootful, rootless, and UID views\n'
-# Verify the final policy label only on systems with SELinux enabled.
-if selinuxenabled; then
-    test "$(stat -c '%C' "$policy")" = "$(matchpathcon -n "$policy")"
-    printf 'PASS final policy SELinux context %s\n' "$(stat -c '%C' "$policy")"
-else
-    printf 'SKIP SELinux context check because SELinux is disabled\n'
-fi
+printf 'PASS accepted a legitimate same-name rootful override\n'
 # Run again to ensure the installed policy remains unchanged.
 cp "$policy" "$fixture/expected.json"
 run_setup

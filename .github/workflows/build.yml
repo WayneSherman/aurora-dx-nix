@@ -153,6 +153,22 @@ jobs:
             exit 1
           fi
 
+      - name: Check image signature policy before publication
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! podman run --rm --pull=never --network=none --entrypoint /usr/bin/jq \
+            "$IMAGE_NAME:$DEFAULT_TAG" -e --arg repo "$PUBLISH_IMAGE" '
+              .transports.docker[$repo] == [{
+                type: "sigstoreSigned",
+                keyPath: "/usr/lib/pki/containers/aurora-dx-nix.pub",
+                signedIdentity: {type: "matchRepository"}
+              }]
+            ' /usr/share/containers/policy.json > /dev/null; then
+            printf 'Final image lacks the required signature policy for %s\n' "$PUBLISH_IMAGE" >&2
+            exit 1
+          fi
+
       - name: Generate Build Tags
         id: gen-build-tags
         shell: bash
