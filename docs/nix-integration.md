@@ -145,23 +145,33 @@ authorized workstation configuration before relying on daemon access.
 
 ### Verified deployment compatibility
 
-Task 6 VM results were accepted by the workstation owner on 2026-12-04.
-The original and revised signed Nix candidates both use Fedora Nix
-`2.35.6-1.fc45`. The revised candidate was built from
-[`7a462cf590f86e5ff8c50b24c93b2b3409de9f19`](https://github.com/WayneSherman/aurora-dx-nix/commit/7a462cf590f86e5ff8c50b24c93b2b3409de9f19)
-and published at the independently verified digest:
+Installed-VM testing verified native update and rollback between signed
+Nix-enabled images using Fedora Nix `2.35.6-1.fc45`, with database schema 10
+and profile manifest version 3. Store and database identities, profiles and
+GC roots survived transitions. Stock Aurora-DX preserved the store without
+mounting `/nix`; return to an existing Nix deployment and a new signed switch
+from stock both succeeded, with authorized account re-enrollment required
+for the latter.
+
+Public-image regression also passed on the following signed image, built
+from [`f12127727a1e3a6800b508ad5c22a403d0081654`](https://github.com/WayneSherman/aurora-dx-nix/commit/f12127727a1e3a6800b508ad5c22a403d0081654):
 
 ```text
-ghcr.io/waynesherman/aurora-dx-nix-test@sha256:0dc6dc985fa82ab7cce5c1fdae5333846880f1af08d35481caa6c119c464daf5
+ghcr.io/waynesherman/aurora-dx-nix@sha256:cf2add6e5fa24721ec1de79269a6276e2767e871f4260c95e9fcc15f27267389
 ```
 
-Native rollback to the original Nix candidate and signature-enforced return
-to the revised candidate preserved the backing, store and database inodes,
-database schema 10, profile manifest version 3 and rooted outputs. Both
-candidates read and wrote persistent Nix data. Stock Aurora-DX preserved
-the store without mounting `/nix`; return to an existing Nix deployment
-and a new signed switch from stock both succeeded, with authorized account
-re-enrollment required for the latter.
+The [signed build](https://github.com/WayneSherman/aurora-dx-nix/actions/runs/47480478491)
+and public VM regression established equivalence to the tested Nix-enabled
+baseline for the pinned Aurora-DX base, kernel, 15 relevant RPMs, effective
+Nix policy, numeric identities and persistent storage. New sandboxed writes,
+reboot persistence, native rollback and return passed after recovery from
+a test-profile collision. ChatGPT Desktop was absent. The collision was
+a harness repeatability issue, not an OS image defect.
+
+This is VM compatibility evidence for the exact digest, not physical
+workstation or operational release approval. Clean initialization was
+tested on the corresponding private image, not separately on this public
+digest. Future changed package versions require targeted regression tests.
 
 ### Authorization and identity checks after deployment transitions
 
@@ -202,10 +212,9 @@ Before handing the system back to users:
   activation prevention and recovery passed. Do not force or lazily unmount
   merely to satisfy a test.
 
-These are accepted Task 6 verification limits, not successful tests.
-Physical workstation acceptance and final integration approval remain
-separate. See the [Task 6 report and supplement](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/plans/plan-nix-integration.md#32-task-6-review-boundary)
-for evidence and disposition.
+These remain verification limits, not successful tests.
+Physical workstation acceptance and operational release approval remain
+separate.
 
 ## Integration tests
 
