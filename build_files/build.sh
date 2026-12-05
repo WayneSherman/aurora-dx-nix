@@ -5,6 +5,9 @@ set -ouex pipefail
 # Copy the contents of system_files/ of the git repo to /
 cp -avf "/ctx/system_files"/. /
 
+# Configure default wallpapers
+bash /ctx/wallpapers.sh
+
 # Install and configure nix
 bash /ctx/nix.sh
 
