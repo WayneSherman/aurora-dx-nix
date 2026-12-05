@@ -3,6 +3,9 @@
 ## Build inputs
 
 The OS image installs Fedora's `nix` and `nix-daemon` RPMs at build-time.
+[`build_files/nix.sh`](../build_files/nix.sh) handles Nix-specific installation,
+configuration and build-time assertions. The main [`build.sh`](../build_files/build.sh)
+calls it after copying image-supplied system files and records the final RPM inventory.
 DNF resolves dependencies using the Fedora release, updates and updates-archive
 repositories with package signature verification enabled. Fedora release and
 updates use HTTPS metalinks for metadata validation. The archive uses Fedora's
