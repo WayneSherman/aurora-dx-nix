@@ -143,6 +143,29 @@ cursor; an old journal entry or generic connection reset is not sufficient.
 The expected nonempty mountpoint warning is acceptable only with the empty
 RPM-owned directory skeleton and no hidden mutable state.
 
+### Repeatable write checks
+
+On a healthy, seeded test VM, run the `write` phase twice consecutively
+using the exact booted candidate, with no intervening snapshot restore:
+
+```bash
+sudo bash "$guest_test" write "$candidate"
+sudo bash "$guest_test" write "$candidate"
+sudo bash "$guest_test" verify "$candidate"
+```
+
+Each write builds a new unique sandbox probe. It temporarily roots the new
+output, adds it to the dedicated write profile at a non-conflicting priority,
+then advances the tracked root and state marker and removes obsolete probe
+entries. The current profile must contain exactly the latest probe; the
+tracked root must point to it. An unsuccessful profile add leaves the
+previous tracked root, marker and profile entry intact. Unexpected entries
+in the dedicated profile are rejected rather than removed. Do not run
+concurrent writes or garbage collection in this test VM. A failure after the
+profile add during root/marker publication still requires inspection; the
+separate filesystem and Nix profile updates are not a single transaction.
+Record actual results, and repeat after reboot to check persistence.
+
 Use `boot`, `fresh`, `seed`, `verify` and `write` for their boot-time checks
 before manually restarting or remounting Nix units. After intentional runtime
 recovery, use `verify-runtime` on a seeded VM: it checks current readiness,

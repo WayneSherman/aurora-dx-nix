@@ -312,21 +312,69 @@ check_roots() {
     printf 'DB schema: '; cat "$prefix/var/nix/db/schema"
 }
 
-build_probe() {
-    local name=$1 nonce path
+build_probe_output() (
+    set -e
+    local link=$1 nonce path
     nonce="$boot_id-$(date +%s%N)"
     [[ ! -e $sentinel ]]
     install -m 0644 /dev/null "$sentinel"
+    trap 'rm -f -- "$sentinel"' EXIT
     as_user "$allowed" test -r "$sentinel"
     path=$(as_user "$allowed" env AURORA_NIX_TEST_NONCE="$nonce" \
         nix --store daemon build "${lock_flags[@]}" --impure --max-jobs 1 \
         --option sandbox false --option sandbox-fallback true --print-build-logs \
-        --out-link "$home/$name" --print-out-paths "$fixture#sandboxProbe")
-    rm -- "$sentinel"
+        --out-link "$link" --print-out-paths "$fixture#sandboxProbe")
     [[ $path == /nix/store/*-aurora-nix-sandbox-"$nonce" ]]
     [[ $(cat "$path/result") == sandbox-ok ]]
+    printf '%s\n' "$path"
+)
+
+build_probe() {
+    local name=$1 path
+    path=$(build_probe_output "$home/$name")
     printf '%s\n' "$path" > "$state/$name"
 }
+
+# Keep the previous tracked state intact until the new profile entry exists.
+write_probe() (
+    local newer_profile=$home/aurora-nix-newer-profile pending marker='' path entries priority
+    local -a obsolete=()
+    pending=$(as_user "$allowed" mktemp -d "$home/.aurora-nix-write.XXXXXX")
+    trap 'as_user "$allowed" rm -rf -- "$pending"; if [[ -n $marker ]]; then rm -f -- "$marker"; fi' EXIT
+    path=$(build_probe_output "$pending/root")
+
+    # The dedicated profile may contain probes left by previous writes.
+    entries='{"elements":{}}'
+    if [[ -L $newer_profile ]]; then
+        entries=$(client profile list --profile "$newer_profile" --json)
+    else
+        [[ ! -e $newer_profile ]]
+    fi
+    jq -e '.elements | type == "object" and all(to_entries[];
+        (.key | startswith("aurora-nix-sandbox-")) and
+        (.value.storePaths | length == 1 and all(.[]; test("^/nix/store/[^/]+-aurora-nix-sandbox-"))))' \
+        <<< "$entries" >/dev/null || die "unexpected entries in dedicated write profile"
+    # Distinct priorities avoid collisions on the probes' common result file.
+    priority=$(jq -er '[5, (.elements[] | .priority // 5)] | max + 1' <<< "$entries")
+    client profile add --profile "$newer_profile" --priority "$priority" "$path"
+    entries=$(client profile list --profile "$newer_profile" --json)
+    jq -e --arg path "$path" 'any(.elements[]; .storePaths | index($path) != null)' <<< "$entries" >/dev/null
+
+    marker=$(mktemp "$state/.root-newer.XXXXXX")
+    printf '%s\n' "$path" > "$marker"
+    client build --out-link "$home/root-newer" "$path"
+    [[ $(readlink "$home/root-newer") == "$path" ]]
+    mv -T -- "$marker" "$state/root-newer"
+
+    # Remove old entries only after the replacement is rooted and recorded.
+    mapfile -t obsolete < <(jq -r --arg path "$path" '.elements | to_entries[] |
+        select(.value.storePaths | index($path) == null) | .key' <<< "$entries")
+    if ((${#obsolete[@]})); then
+        client profile remove --profile "$newer_profile" "${obsolete[@]}"
+    fi
+    client profile list --profile "$newer_profile" --json |
+        jq -e --arg path "$path" '(.elements | length == 1) and any(.elements[]; .storePaths == [$path])'
+)
 
 seed() {
     local expected path
@@ -682,8 +730,7 @@ case "$phase" in
     write)
         boot
         access
-        build_probe root-newer
-        client profile add --profile "$home/aurora-nix-newer-profile" "$(cat "$state/root-newer")"
+        write_probe
         functional
         ;;
     stock)
