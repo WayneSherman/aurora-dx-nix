@@ -8,4 +8,4 @@ Run these checks as root on the dedicated Aurora-DX test VM. Use the immutable c
 - `stage-lifecycle-upgrade.sh BOOTED_SHA256 TARGET_SHA256 TARGET_SOURCE_TAG` checks that the CI tag resolves to the recorded digest before and after staging, then confirms the staged digest and `containerPolicy` setting. Reboot only after the checks pass.
 - `verify-lifecycle-boot.sh EXPECTED_SHA256 PREVIOUS_BOOT_ID` confirms an actual reboot into the expected digest, an empty stage and rollback queue, preserved vendor trust and labels, and a disabled routine update timer.
 
-Require a successful `effective-policy.sh` check before manual updates. It checks both the effective policy and the configured and booted enforcement mode.
+Use `effective-policy.sh` for controlled acceptance testing, trust maintenance, and diagnosis. It checks both the effective policy and the configured and booted enforcement mode.
