@@ -17,6 +17,12 @@ case "${1-}" in
 esac
 (( $# <= 1 )) || fail 'Usage: effective-policy.sh [--pre-migration]'
 
+# Updates must retain the bootc enforcement setting as well as a valid policy.
+bootc status --json | jq -e '
+    .spec.image.signature == "containerPolicy"
+    and .status.booted.image.image.signature == "containerPolicy"
+' >/dev/null || fail 'Booted and configured deployments must use containerPolicy mode'
+
 vendor=/usr/share/containers/policy.json
 vendor_key=/usr/lib/pki/containers/aurora-dx-nix.pub
 key="$key_dir/aurora-dx-nix.pub"

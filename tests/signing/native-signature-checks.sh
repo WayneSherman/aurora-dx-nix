@@ -11,6 +11,26 @@ if (( $# != 1 )) && { (( $# != 4 )) || [[ $2 != --live-rejection ]]; }; then
     printf 'Usage: native-signature-checks.sh CANDIDATE [--live-rejection OTHER_SIGNED_REF OTHER_SOURCE_TAG]\n' >&2
     exit 1
 fi
+# Only the dedicated VM with enforcement active and unattended updates stopped
+# may run tests against the live deployment interface.
+if [[ "${2-}" == --live-rejection ]]; then
+    if [[ $(hostname) != aurora-dx-test ]]; then
+        printf 'Live rejection checks require aurora-dx-test.\n' >&2
+        exit 1
+    fi
+    if ! bootc status --json | jq -e '
+        .spec.image.signature == "containerPolicy"
+        and .status.booted.image.image.signature == "containerPolicy"
+    ' >/dev/null; then
+        printf 'Live rejection checks require booted and configured containerPolicy mode.\n' >&2
+        exit 1
+    fi
+    timer=bootc-fetch-apply-updates.timer
+    if [[ $(systemctl is-enabled "$timer" || :) != disabled || $(systemctl is-active "$timer" || :) != inactive ]]; then
+        printf 'Live rejection checks require %s to be disabled and inactive.\n' "$timer" >&2
+        exit 1
+    fi
+fi
 exec unshare --mount --propagation private bash -s -- "$@" <<'TEST'
 set -euo pipefail
 
