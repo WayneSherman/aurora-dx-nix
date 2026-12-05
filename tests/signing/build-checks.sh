@@ -1,0 +1,139 @@
+#!/bin/bash
+
+# Run as root on an Aurora-DX test VM, for example through the VM's root SSH alias.
+# The private mount namespace keeps test policy and discovery files off the host.
+set -euo pipefail
+
+if (( EUID != 0 )); then
+    printf 'Run this test as root on the Aurora-DX test VM.\n' >&2
+    exit 1
+fi
+source_dir=$(cd -- "$(dirname -- "$0")/../.." && pwd)
+exec unshare --mount --propagation private bash -s -- "$source_dir" <<'TEST'
+set -euo pipefail
+
+source_dir=$1
+fixture=$(mktemp -d)
+trap 'rm -rf -- "$fixture"' EXIT
+mkdir "$fixture"/{vendor,defaults,admin,pki,ctx,xdg}
+cp "$source_dir/build_files/signing.sh" "$source_dir/cosign.pub" "$fixture/ctx/"
+mount --bind "$fixture/vendor" /usr/share/containers
+mount --bind "$fixture/defaults" /usr/etc/containers
+mount --bind "$fixture/admin" /etc/containers
+mount --bind "$fixture/pki" /usr/lib/pki/containers
+export XDG_CONFIG_HOME="$fixture/xdg"
+unset CONTAINERS_POLICY_JSON
+
+policy=/usr/share/containers/policy.json
+registry_dir=/usr/share/containers/registries.d
+admin_registries=/etc/containers/registries.d
+production=ghcr.io/waynesherman/aurora-dx-nix
+test_image=ghcr.io/waynesherman/aurora-dx-nix-test
+key=/usr/lib/pki/containers/aurora-dx-nix.pub
+
+cat > "$fixture/inherited.json" <<'JSON'
+{
+  "default": [{"type": "reject"}],
+  "transports": {
+    "docker": {
+      "": [{"type": "insecureAcceptAnything"}],
+      "unrelated.example": [{"type": "reject"}]
+    }
+  }
+}
+JSON
+mkdir -p "$registry_dir" "$admin_registries"
+cp "$fixture/inherited.json" "$policy"
+
+run_setup() {
+    bash "$fixture/ctx/signing.sh"
+}
+
+expect_rejection() {
+    local description=$1 diagnostic=$2 identity digest
+    identity=$(stat -c '%d:%i' "$policy")
+    digest=$(sha256sum "$policy")
+    if run_setup > "$fixture/result" 2>&1; then
+        printf 'FAIL accepted %s\n' "$description" >&2
+        exit 1
+    fi
+    if ! grep -Fq -- "$diagnostic" "$fixture/result"; then
+        cat "$fixture/result" >&2
+        exit 1
+    fi
+    test "$(stat -c '%d:%i' "$policy")" = "$identity"
+    test "$(sha256sum "$policy")" = "$digest"
+    test ! -e "$key"
+    test ! -e "$registry_dir/aurora-dx-nix.yaml"
+    test ! -e "$registry_dir/aurora-dx-nix-test.yaml"
+    printf 'PASS rejected %s before installation\n' "$description"
+}
+
+jq '.transports.docker["unrelated.example"] = [{"type": "unsupportedType"}]' \
+    "$fixture/inherited.json" > "$policy"
+expect_rejection 'unsupported inherited requirement' 'Unknown policy requirement type'
+jq '.transports.docker["unrelated.example"] = [{"type": "signedBy", "keyType": "invalid"}]' \
+    "$fixture/inherited.json" > "$policy"
+expect_rejection 'malformed known requirement' 'loading trust policy'
+printf '{"default":[{"type":"reject"}],"default":[{"type":"reject"}],"transports":{"docker":{"":[{"type":"insecureAcceptAnything"}]}}}\n' \
+    > "$policy"
+expect_rejection 'duplicate JSON fields' 'loading trust policy'
+cp "$fixture/inherited.json" "$policy"
+
+printf 'docker: {unrelated.example: invalid}\n' > "$admin_registries/malformed.yaml"
+expect_rejection 'scalar discovery scope value' 'cannot unmarshal'
+printf 'docker: {unrelated.example: {use-sigstore-attachments: [true]}}\n' \
+    > "$admin_registries/malformed.yaml"
+expect_rejection 'malformed discovery setting' 'cannot unmarshal'
+unlink "$admin_registries/malformed.yaml"
+
+printf 'docker: {duplicate.example: {use-sigstore-attachments: true}}\n' > "$registry_dir/vendor.yaml"
+cp "$registry_dir/vendor.yaml" "$admin_registries/administrator.yaml"
+expect_rejection 'duplicate unrelated scope across different filenames' 'namespace "duplicate.example" defined both'
+unlink "$admin_registries/administrator.yaml"
+unlink "$registry_dir/vendor.yaml"
+
+printf 'docker: {"%s:test": {use-sigstore-attachments: false}}\n' "$test_image" \
+    > "$admin_registries/project-tag.yaml"
+expect_rejection 'more-specific project discovery scope' 'conflicting discovery scope'
+unlink "$admin_registries/project-tag.yaml"
+printf 'docker: {}\n' > "$admin_registries/aurora-dx-nix.yaml"
+expect_rejection 'override of a project discovery filename' 'discovery file masks the vendor file'
+unlink "$admin_registries/aurora-dx-nix.yaml"
+
+# Higher-precedence files of the same name replace lower-precedence files.
+printf 'docker: {shadowed.example: invalid}\n' > "$registry_dir/override.yaml"
+printf 'docker: {shadowed.example: {use-sigstore-attachments: true}}\n' \
+    > "$admin_registries/override.yaml"
+# Rootful and rootless configurations, and distinct UID drop-ins, are independent.
+mkdir -p /etc/containers/registries.rootful.d /etc/containers/registries.rootless.d/{1000,1001}
+printf 'docker: {mode.example: {}}\n' > /etc/containers/registries.rootful.d/rootful.yaml
+printf 'docker: {mode.example: {}}\n' > /etc/containers/registries.rootless.d/rootless.yaml
+printf 'docker: {user.example: {}}\n' > /etc/containers/registries.rootless.d/1000/first.yaml
+printf 'docker: {user.example: {}}\n' > /etc/containers/registries.rootless.d/1001/second.yaml
+cp /etc/containers/registries.rootless.d/1000/first.yaml /etc/containers/registries.rootless.d/common.yaml
+expect_rejection 'duplicate scope in a UID-specific view' 'namespace "user.example" defined both'
+unlink /etc/containers/registries.rootless.d/common.yaml
+
+policy_identity=$(stat -c '%d:%i' "$policy")
+run_setup
+test "$(stat -c '%d:%i' "$policy")" != "$policy_identity"
+jq -es --arg p "$production" --arg t "$test_image" --arg k "$key" '
+    [{type: "sigstoreSigned", keyPath: $k, signedIdentity: {type: "matchRepository"}}] as $rule
+    | .[1].transports.docker[$p] == $rule
+    and .[1].transports.docker[$t] == $rule
+    and (.[1] | del(.transports.docker[$p], .transports.docker[$t])) == .[0]
+' "$fixture/inherited.json" "$policy" >/dev/null
+test "$(stat -c '%u:%g %a' "$policy")" = '0:0 644'
+printf 'PASS accepted same-name overrides and independent rootful, rootless, and UID views\n'
+if selinuxenabled; then
+    test "$(stat -c '%C' "$policy")" = "$(matchpathcon -n "$policy")"
+    printf 'PASS final policy SELinux context %s\n' "$(stat -c '%C' "$policy")"
+else
+    printf 'SKIP SELinux context check because SELinux is disabled\n'
+fi
+cp "$policy" "$fixture/expected.json"
+run_setup
+cmp "$policy" "$fixture/expected.json"
+printf 'PASS semantic preservation and repeatable installation\n'
+TEST
