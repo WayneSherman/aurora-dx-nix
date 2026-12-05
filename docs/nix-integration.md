@@ -79,9 +79,10 @@ Exploratory testing on the installed candidate established that a socket-only
 mapping permits systemd socket creation but leaves direct daemon creation with
 `var_t`, preventing systemd from unlinking the stale inode. With both mappings,
 vendor tmpfiles recreates the directory with the expected label, both activation
-paths work, and reboot and authorization checks pass. These were local policy
-changes; verify their image-managed deployment, relabeling, fresh initialization,
-update and native rollback before acceptance.
+paths work, and reboot and authorization checks pass. The exploratory local
+policy changes were subsequently incorporated into the image. Task 6 verified
+the image-managed mappings, relabeling, first-boot initialization, same-version
+updates and native rollback without manual policy repairs.
 
 The daemon permits root and members of `nix-users`, with trusted status
 reserved for root. Sysusers defines `nix-users` as an empty system group
@@ -91,8 +92,9 @@ and `/usr/lib/group` before changing membership. Preserve its numeric
 identity and verify access in a new login session. Reserve `nixbld` for
 the vendor build users. In offline inspection the RPM sysusers trigger
 allocated `nix-users` before the build accounts, so the build account IDs
-differed from a package-only transaction. Verify persistent ownership
-across deployments before using a Nix-enabled rollback.
+differed from a package-only transaction. Task 6 verified persistent ownership
+across the tested same-version Nix-enabled deployments. Check numeric identity
+and ownership again for each future deployment transition.
 
 Before workstation bootstrap initializes a Nix environment, confirm that
 `/nix` is a writable mount and that its device and inode match `/var/nix`.
@@ -138,10 +140,69 @@ persistent store. Older deployments can restore group memberships that
 were subsequently revoked. Verify revocations and correct enrollment through
 authorized workstation configuration before relying on daemon access.
 
-The supported Nix downgrade range and the behavior of locally customized
-`/etc` across updates and rollback require VM acceptance. Confirm permissions,
-store and database compatibility, profile manifests, and GC roots before
-relying on any Nix-enabled rollback.
+### Verified deployment compatibility
+
+Task 6 VM results were accepted by the workstation owner on 2026-12-04.
+The original and revised signed Nix candidates both use Fedora Nix
+`2.35.6-1.fc45`. The revised candidate was built from
+[`7a462cf590f86e5ff8c50b24c93b2b3409de9f19`](https://github.com/WayneSherman/aurora-dx-nix/commit/7a462cf590f86e5ff8c50b24c93b2b3409de9f19)
+and published at the independently verified digest:
+
+```text
+ghcr.io/waynesherman/aurora-dx-nix-test@sha256:0dc6dc985fa82ab7cce5c1fdae5333846880f1af08d35481caa6c119c464daf5
+```
+
+Native rollback to the original Nix candidate and signature-enforced return
+to the revised candidate preserved the backing, store and database inodes,
+database schema 10, profile manifest version 3 and rooted outputs. Both
+candidates read and wrote persistent Nix data. Stock Aurora-DX preserved
+the store without mounting `/nix`; return to an existing Nix deployment
+and a new signed switch from stock both succeeded, with authorized account
+re-enrollment required for the latter.
+
+### Authorization and identity checks after deployment transitions
+
+Native rollback restores the selected deployment's earlier `/etc`, not
+the latest administrator intent. Testing demonstrated that a previously
+revoked user's enrollment could return on rollback and that local SELinux
+context rules could disappear while persistent inodes retained their labels.
+Before handing the system back to users:
+
+1. Confirm the intended booted digest and signature policy. Inspect the
+   Nix configuration, effective daemon access policy, SELinux policy and
+   persistent labels against the accepted configuration.
+2. Review `nix-users` membership against current authorization records.
+   Reapply any still-required revocations via the authorized administration
+   path; verify allowed and denied access from fresh processes.
+3. Reconcile required local file-context rules and affected persistent
+   labels. Keep SELinux enforcing. Do not recursively relabel or change
+   store ownership as a blanket recovery measure.
+4. If a stock-derived rebase omits enrolled accounts, confirm retained home
+   and profile ownership, recorded UID/GID values and availability in the
+   current account database before restoring approved accounts at their
+   original numeric IDs. Preserve existing data and enroll only authorized
+   users in `nix-users`. Stop on identity conflicts rather than assigning
+   different IDs or recursively changing ownership.
+5. Verify the intended writable bind mount, daemon connectivity and
+   authorization, rooted store objects, profiles and effective policy before
+   resuming use. Retain console administrative access in case deployment-local
+   SSH configuration is unavailable.
+
+### Remaining verification limits
+
+- **Cross-version Nix compatibility:** unverified. The tested candidates
+  have the same Nix RPM version. Qualify actual version transitions before
+  relying on a different-version upgrade or downgrade; do not infer a
+  supported downgrade range from same-version testing.
+- **Unplanned mount disappearance:** unverified. Ordinary unmount returned
+  busy while daemon and socket units were active. Planned deactivation,
+  activation prevention and recovery passed. Do not force or lazily unmount
+  merely to satisfy a test.
+
+These are accepted Task 6 verification limits, not successful tests.
+Physical workstation acceptance and final integration approval remain
+separate. See the [Task 6 report and supplement](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/plans/plan-nix-integration.md#32-task-6-review-boundary)
+for evidence and disposition.
 
 ## Integration tests
 
