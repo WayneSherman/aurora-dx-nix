@@ -18,5 +18,4 @@ bootc status --json | jq -e --arg expected "$1" '
         and .status.rollbackQueued == false)
     | {booted:.status.booted.image,rollback:.status.rollback.image,rollbackQueued:.status.rollbackQueued}'
 bash "$source_dir/effective-policy.sh"
-[[ $(systemctl is-enabled bootc-fetch-apply-updates.timer || :) == disabled ]]
-[[ $(systemctl is-active bootc-fetch-apply-updates.timer || :) == inactive ]]
+bash "$source_dir/require-paused-updates.sh"
