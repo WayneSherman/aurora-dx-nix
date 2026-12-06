@@ -24,6 +24,7 @@ bootc status --json | jq -e --arg before "$before" '
   and .status.staged == null and .status.rollbackQueued == false
 ' >/dev/null
 bash "$policy_check"
+bash "$source_dir/require-paused-updates.sh"
 
 manifest_digest() {
     skopeo inspect --raw --authfile "$authfile" "docker://$image:$tag" | sha256sum | cut -d ' ' -f1
