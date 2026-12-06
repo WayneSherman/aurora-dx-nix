@@ -25,11 +25,8 @@ if [[ "${2-}" == --live-rejection ]]; then
         printf 'Live rejection checks require booted and configured containerPolicy mode.\n' >&2
         exit 1
     fi
-    timer=bootc-fetch-apply-updates.timer
-    if [[ $(systemctl is-enabled "$timer" || :) != disabled || $(systemctl is-active "$timer" || :) != inactive ]]; then
-        printf 'Live rejection checks require %s to be disabled and inactive.\n' "$timer" >&2
-        exit 1
-    fi
+    source_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+    bash "$source_dir/require-paused-updates.sh"
 fi
 exec unshare --mount --propagation private bash -s -- "$@" <<'TEST'
 set -euo pipefail
