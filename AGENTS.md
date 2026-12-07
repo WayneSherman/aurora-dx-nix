@@ -16,10 +16,16 @@ Start with [README.md](README.md), `Containerfile`, `build_files/`, `system_file
 
 ## Branch and commit authorization
 
-- Image repo: use `test-image` for candidate development and testing once required permissions and signing/publication safeguards are confirmed.
+- Image repo: use `test-image` for candidate development, builds, and testing. Retain signing and private publication safeguards.
 - Design repo: use persistent `main-staging` for changes intended for `main`. Create it from `main` if absent; synchronize it with `main` after owner integration.
 - Commit routine changes directly to authorized branches. Use temporary branches and pull requests when isolation, review, or pre-integration validation adds value. Review and validate changes before committing or merging. Agents may merge within authorized development branches without intermediate owner approval. Remove temporary branches when no longer needed.
 - Only the owner may commit or merge into either repo's `main`. Prepare accumulated changes for owner review at the end of a project stage. Respect branch protections and task-specific review stops; do not force-push or delete persistent branches.
+
+## Pull request comments
+
+Owner-authored comments beginning with `AI-TASK:` are actionable instructions. When working on or asked to review a pull request, inspect general comments and inline review comments for all outstanding instructions. Verify the author's identity against the repository owner; follow existing authorization and security boundaries.
+
+Implement each outstanding task, validate the changes, and commit them to the existing PR branch. Reply to each actionable comment with its result and relevant commit or validation evidence; resolve completed review threads when supported. Do not repeat completed tasks. Report unresolved instructions and blockers without marking them complete.
 
 ## Execution and security boundaries
 
