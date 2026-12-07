@@ -17,18 +17,21 @@ case "${1-}" in
 esac
 (( $# <= 1 )) || fail 'Usage: effective-policy.sh [--pre-migration]'
 
-# Updates must retain the bootc enforcement setting as well as a valid policy.
-bootc status --json | jq -e '
-    .spec.image.signature == "containerPolicy"
-    and .status.booted.image.image.signature == "containerPolicy"
-' >/dev/null || fail 'Booted and configured deployments must use containerPolicy mode'
-
 vendor=/usr/share/containers/policy.json
 vendor_key=/usr/lib/pki/containers/aurora-dx-nix.pub
 key="$key_dir/aurora-dx-nix.pub"
 production=ghcr.io/waynesherman/aurora-dx-nix
 test_image=ghcr.io/waynesherman/aurora-dx-nix-test
 checksum=82821fabf0ae6b3e21ede45e0bdf5ebd80c60d666c0fb0bb41a5f990efc329ed
+# Both references must use the repository-specific registry policy.
+bootc status --json | jq -e --arg p "$production" --arg t "$test_image" '
+    def project($repo): . == $repo or startswith($repo + ":") or startswith($repo + "@");
+    def approved:
+        .transport == "registry" and .signature == "containerPolicy"
+        and (.image | type == "string" and (project($p) or project($t)));
+    (.spec.image | approved) and (.status.booted.image.image | approved)
+' >/dev/null || fail 'Booted and configured deployments must use approved project registry images in containerPolicy mode'
+
 repos=("$production" "$test_image")
 files=("$vendor" "$vendor_key")
 
