@@ -41,7 +41,7 @@ Do not stop for routine steps or create separate deliverables unnecessarily. Sto
 
 - Use the authenticated GitHub connector unless the owner authorizes another method. Do not obtain local repository credentials as a workaround.
 - Use authorized execution environments and privileges. Verify the host, user identity, and OS deployment before making system changes. Prefer an agent environment outside the systems under test when available.
-- Use authorized SSH and scoped management APIs for test-system inspection, reboots, and vm snapshots. Confirm recovery is possible before destructive tests and keep evidence outside the storage being reverted. A vm snapshot does not replace testing native bootc rollback.
+- Prefer authorized SSH for test-system inspection and privileged commands, and the Proxmox HTTP API with permissions limited to the test VM for power management, vm snapshot creation and restoration, and recovery from failed boots. Establish and verify these capabilities before relying on them. Request manual owner assistance only when a technical blocker prevents authorized execution or recovery. Confirm recovery is possible before destructive tests and keep evidence outside the storage being reverted. A vm snapshot does not replace testing native bootc rollback.
 - Do not make unauthorized production or unrelated system changes, access unrelated credentials, or weaken security controls. Report unavailable execution capabilities rather than silently using a different environment.
 
 ## Image implementation and verification
