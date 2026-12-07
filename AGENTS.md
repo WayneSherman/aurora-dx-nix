@@ -1,0 +1,42 @@
+# AGENTS.md
+
+## Scope and sources of truth
+
+This public image repo owns the Aurora-DX bootc image definition, embedded configuration, system services, CI workflows, component tests, and documentation. Host and user configuration applied to the installed OS belongs in `aurora-dx-nix-private`.
+
+Read the [development policy](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/development/development-policy.md), [system specification](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/specifications/wayne-linux-os-spec.md), terminology, relevant plan, and [testing runbook](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/development/tests/README.md) in the private design repo through authorized access. If a task explicitly identifies an authorized candidate revision, use that revision for the task without treating proposed policies as approved. Report missing access rather than guessing requirements.
+
+Start with [README.md](README.md), `Containerfile`, `build_files/`, `system_files/`, `Justfile`, and applicable `docs/`, `tests/`, and `.github/workflows/`.
+
+## Working rules
+
+- Follow the system specification and development policy. Choose the simplest suitable implementation; reuse native tools, inspect actual behavior, and keep changes focused. Scale planning, testing, and documentation to risk.
+- **The goal is to automate engineering work rather than spend excessive engineering effort creating automation.** Execute work directly where practical; add persistent automation only when its benefits justify maintenance.
+- Investigate, implement, verify, and correct continuously within authorized limits. Stop for significant design decisions, required approvals, unresolved risks, blockers, or completion. Report actual results, unverified requirements, deferred tests, and outstanding owner actions.
+
+## Branch and commit authorization
+
+- Image repo: use `test-image` for candidate development, builds, and testing. Retain signing and private publication safeguards.
+- Design repo: use persistent `main-staging` for changes intended for `main`. Create it from `main` if absent; synchronize it with `main` after owner integration.
+- Commit routine changes directly to authorized branches. Use temporary branches and pull requests when isolation, review, or pre-integration validation adds value. Review and validate changes before committing or merging. Agents may merge within authorized development branches without intermediate owner approval. Remove temporary branches when no longer needed.
+- Only the owner may commit or merge into either repo's `main`. Prepare accumulated changes for owner review at the end of a project stage. Respect branch protections and task-specific review stops; do not force-push or delete persistent branches.
+
+## Pull request comments
+
+Owner-authored comments beginning with `AI-TASK:` are actionable instructions. When working on or asked to review a pull request, inspect general comments and inline review comments for all outstanding instructions. Verify the author's identity against the repository owner; follow existing authorization and security boundaries.
+
+Implement each outstanding task, validate the changes, and commit them to the existing PR branch. Reply to each actionable comment with its result and relevant commit or validation evidence; resolve completed review threads when supported. Do not repeat completed tasks. Report unresolved instructions and blockers without marking them complete.
+
+## Execution and security boundaries
+
+- Use the authenticated GitHub connector unless the owner authorizes another method. Verify the execution host, identity, and deployment; use only authorized privileges.
+- Prefer authorized SSH for guest checks and privileged commands, and the scoped Proxmox HTTP API for VM power management, snapshot creation, restoration, and recovery. Verify access first. Request manual owner assistance only for unresolved execution or recovery blockers; confirm recovery before destructive tests.
+- Both image branches may use the existing shared Cosign key. Protect signing credentials, keep test publication private, and never publish unapproved production images. Obtain explicit owner approval before changing trust anchors, credentials, privileged CI or publication controls, repository permissions, or production security policy.
+- Do not bypass safeguards, access unrelated credentials, or make unauthorized changes. Report unavailable capabilities rather than silently substituting environments.
+
+## Image implementation and verification
+
+- Preserve the pinned, verified Aurora-DX base, SELinux enforcing, Secure Boot compatibility, native package management, persistent data across OS changes, and signature enforcement. Prefer vendor defaults under `/usr`; preserve administrator overrides.
+- Reuse build scripts, Just recipes, CI, and component checks. Run applicable `just check`, `just lint`, shell syntax, dependency, `tests/nix/`, and `tests/signing/` checks.
+- Keep test-only changes in `test-image`. Publish signed candidates only to private `ghcr.io/waynesherman/aurora-dx-nix-test`; publish approved `main` builds to public `ghcr.io/waynesherman/aurora-dx-nix`. Keep sensitive information out of public commits and images.
+- Record the source revision, CI run, base and signed output image digests. Independently verify the signed immutable candidate before deployment; confirm the booted digest and signature policy. Test changed and relevant existing functionality. Verify the public OS image separately and perform applicable physical acceptance tests before operational release.
