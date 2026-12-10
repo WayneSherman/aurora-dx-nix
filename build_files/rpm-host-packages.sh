@@ -4,9 +4,23 @@ set -euo pipefail
 
 # Keep the base image's packages when they already satisfy these requirements.
 packages=(
-    gitk git-gui mpv remmina remmina-plugins-x2go remmina-plugins-secret Zim ghostscript
-    rclone rsync nano tmux wireguard-tools virt-viewer
-    gnupg2 cryptsetup systemd-udev
+    gitk
+    git-gui
+    mpv
+    remmina
+    remmina-plugins-x2go
+    remmina-plugins-secret
+    Zim
+    ghostscript
+    rclone
+    rsync
+    nano
+    tmux
+    wireguard-tools
+    virt-viewer
+    gnupg2
+    cryptsetup
+    systemd-udev
 )
 
 missing=()
