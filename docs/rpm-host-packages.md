@@ -10,4 +10,29 @@ The optional `build_files/rpm-proprietary-packages.sh` installs official Chrome,
 
 Chrome and Beyond Compare repository setup is disabled and Chrome's package-maintenance cron entry is removed. Update the applications by rebuilding the image and deploying it through bootc. User settings and licenses belong in the user's persistent storage.
 
-Where Aurora links `/opt` into `/var/opt`, Chrome and Zoom are stored under `/usr/lib/opt`. At boot, systemd-tmpfiles creates the two vendor-path links as needed. If a machine already has a local installation at `/var/opt/google/chrome` or `/var/opt/zoom`, have the owner back it up and clear the conflicting path before deployment. On rollback to an image without the applications, those links can remain in `/var` and resolve again when a deployment contains the payloads.
+### Chrome and Zoom payload relocation
+
+Aurora-DX uses a symbolic link from `/opt` to `/var/opt`, which is persistent writable storage outside the deployment-specific OS filesystem.
+
+Chrome and Zoom are installed normally using DNF5 during the OS image build. After installation, `rpm-proprietary-packages.sh` moves their application payloads into image-backed storage:
+
+| Original location | Image-backed location |
+|---|---|
+| `/opt/google/chrome` | `/usr/lib/opt/google/chrome` |
+| `/opt/zoom` | `/usr/lib/opt/zoom` |
+
+This is a post-installation filesystem relocation, not an RPM or DNF relocation feature.
+
+The build installs a systemd-tmpfiles configuration that creates symbolic links at boot, preserving the original vendor application paths. Existing local payloads are not overwritten.
+
+This approach:
+
+- Preserves Aurora's existing `/opt` filesystem layout.
+- Includes application binaries in the OS image.
+- Delivers application updates through normal bootc updates.
+- Restores the corresponding application binaries during native bootc rollback.
+- Preserves persistent user application data.
+
+**Accepted limitations:** The RPM database retains the original vendor-defined file paths. RPM file verification, removal, and reinstallation may therefore behave differently from a conventional RPM installation. This is acceptable because the applications are installed during OS image builds and managed through bootc rather than runtime RPM transactions.
+
+The symbolic links may persist in `/var/opt` after rollback to an image that does not contain the corresponding applications.
