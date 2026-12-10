@@ -11,7 +11,7 @@ bash /ctx/wallpapers.sh
 # Install and configure nix
 bash /ctx/nix.sh
 
-# Install shared host RPMs
+# Install required host RPMs
 bash /ctx/rpm-host-packages.sh
 
 # Install proprietary host RPMs (only in branch test-image)
