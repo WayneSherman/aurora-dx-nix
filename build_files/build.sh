@@ -11,6 +11,14 @@ bash /ctx/wallpapers.sh
 # Install and configure nix
 bash /ctx/nix.sh
 
+# Install shared host RPMs
+bash /ctx/rpm-host-packages.sh
+
+# Install proprietary host RPMs (only in branch test-image)
+if [[ -f /ctx/rpm-proprietary-packages.sh ]]; then
+    bash /ctx/rpm-proprietary-packages.sh
+fi
+
 # Install ChatGPT Desktop (only in branch test-image)
 if [[ -f /ctx/chatgpt-desktop.sh ]]; then
     bash /ctx/chatgpt-desktop.sh
