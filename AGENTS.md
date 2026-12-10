@@ -17,9 +17,9 @@ Start with [README.md](README.md), `Containerfile`, `build_files/`, `system_file
 ## Branch and commit authorization
 
 - Image repo: use `test-image` for candidate development, builds, and testing. Retain signing and private publication safeguards.
-- Design repo: use persistent `main-staging` for changes intended for `main`. Create it from `main` if absent; synchronize it with `main` after owner integration.
+- Design and workstation config repos: use persistent `main-staging` in each repository for changes intended for `main`. Create it from `main` if absent; synchronize it with `main` after owner integration.
 - Commit routine changes directly to authorized branches. Use temporary branches and pull requests when isolation, review, or pre-integration validation adds value. Review and validate changes before committing or merging. Agents may merge within authorized development branches without intermediate owner approval. Remove temporary branches when no longer needed.
-- Only the owner may commit or merge into either repo's `main`. Prepare accumulated changes for owner review at the end of a project stage. Respect branch protections and task-specific review stops; do not force-push or delete persistent branches.
+- Only the owner may commit or merge into any of the three repos' `main` branches. Prepare accumulated changes for owner review at the end of a project stage. Respect branch protections and task-specific review stops; do not force-push or delete persistent branches.
 
 ## Pull request comments
 
