@@ -1,6 +1,8 @@
 # Host RPMs
 
-`build_files/rpm-host-packages.sh` declares additional host RPMs for both images. The build keeps packages already supplied by Aurora-DX and installs missing ones from Fedora's `fedora`, `updates`, and `updates-archive` repositories. DNF checks package signatures and uses the base image's repository metadata verification settings. Nix remains in `build_files/nix.sh`.
+`build_files/rpm-host-packages.sh` declares additional host RPMs for both images. The build keeps packages already supplied by Aurora-DX and installs missing ones from Fedora's `fedora`, `updates`, and `updates-archive` repositories. DNF checks package signatures and uses the base image's repository metadata verification settings. Nix remains in `build_files/nix.sh` and uses the same Fedora repositories and package-signature enforcement.
+
+On the Fedora 45 Aurora-DX base inspected on 2026-12-11, `fedora` and `updates` use Fedora's HTTPS MirrorManager metalinks. `updates-archive` uses Fedora's HTTPS archive. DNF reported `pkg_gpgcheck=1` and `repo_gpgcheck=0` for all three. Forcing metadata signature checking in a disposable container failed for each repository because its `repomd.xml.asc` returned HTTP 404. The mirror metalinks supply metadata hashes, and downloaded RPMs still require Fedora package signatures. The build fails if a selected repository is unavailable. Repeat the check when changing Fedora releases or repository definitions.
 
 Open Remmina with `GDK_BACKEND=x11 remmina` for X2Go sessions under KDE Wayland. This runs Remmina through XWayland. Fedora's Remmina Secret plugin provides keyring-backed credential storage. The build checks PyHoca's feature probe and applies a PyHoca-only warning workaround when Fedora's Python packages emit syntax warnings that break X2Go discovery.
 
