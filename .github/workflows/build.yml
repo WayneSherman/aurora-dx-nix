@@ -275,8 +275,11 @@ jobs:
             printf 'Failed to inspect the local rechunked OCI manifest in rootless container storage.\n' >&2
             exit 1
           fi
+          # OCI permits omission of the top-level mediaType (rpm-ostree does so).
           if ! jq -e '
-            .mediaType == "application/vnd.oci.image.manifest.v1+json"
+            .schemaVersion == 2
+            and (.mediaType == null or .mediaType == "application/vnd.oci.image.manifest.v1+json")
+            and .config.mediaType == "application/vnd.oci.image.config.v1+json"
             and any(.layers[]; (.annotations["ostree.components"] // "") | type == "string" and length > 0)
           ' "$workdir/local.json" >/dev/null; then
             printf 'Local manifest validation failed: expected an OCI image manifest with nonempty OSTree component annotations.\n' >&2
@@ -295,7 +298,7 @@ jobs:
             [[ $(skopeo manifest-digest "$workdir/remote.json") == "$digest" ]]
 
             result=$(jq -r -s '
-              def identity: {mediaType, config, annotations: (.annotations // {}), layer_count: (.layers | length)};
+              def identity: {schemaVersion, mediaType: (.mediaType // "application/vnd.oci.image.manifest.v1+json"), config, annotations: (.annotations // {}), layer_count: (.layers | length)};
               def ostree: [.layers[] | (.annotations // {}) | with_entries(select(.key | startswith("ostree.")))];
               .[0] as $local | .[1] as $remote |
               ($local | ostree) as $expected | ($remote | ostree) as $actual |
