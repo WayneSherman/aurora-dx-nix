@@ -33,6 +33,7 @@
   // Keep tests/nix visible to the Nix manager when using config:best-practices.
   "ignorePaths": [
     "**/node_modules/**",
-    "**/bower_components/**"
+    "**/bower_components/**",
+    ".github/workflows/build-disk.yml"
   ]
 }
