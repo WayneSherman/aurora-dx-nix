@@ -9,7 +9,20 @@ Use pull requests targeting `test-image` for image dependency updates. Keep auto
 | Nix test fixture | Renovate detects the input in `tests/nix/flake.nix` and can maintain `tests/nix/flake.lock`. The Renovate preset normally ignores test directories, so the configuration keeps this fixture visible. Review the source ref, locked commit and NAR hash together. Use `nix flake update nixpkgs --flake path:./tests/nix` for a manual lock refresh. The Nix workflow archives and checks the committed fixture with lockfile writes disabled. |
 | Fedora packages | The build selects Fedora repositories and enforces RPM package signatures. See [Host RPMs](rpm-host-packages.md) for repository metadata and vendor downloads. |
 
-The dependency maintenance runner is planned as a scheduled GitHub Actions workflow using the open-source Renovate CLI and a repository-scoped GitHub App installation token. The workflow will target `test-image` with automerge disabled. GitHub runs scheduled workflows from the default branch, so activation requires owner integration there and GitHub App credentials. The overlapping Dependabot version-update configuration also takes effect from the default branch. Verify the first scheduled run proposes a `test-image` PR and runs its dependency checks.
+The repository includes a scheduled GitHub Actions Renovate workflow. The job is disabled in source. Activation and live verification are deferred to a separate work session. The repository Renovate configuration targets `test-image`, keeps automerge disabled, and disables the issue-based Dashboard so the App can operate with pull request permissions.
+
+## Scheduled Renovate workflow
+
+The workflow runs the open-source Renovate CLI through `renovatebot/github-action`. It verifies the pinned Renovate image against the upstream GitHub Actions identity before creating an installation token. GitHub runs schedules on the default branch. The workflow also requires the original image repository and `main` before any job can execute.
+
+For the separate activation session:
+
+1. Register a GitHub App and install it on `WayneSherman/aurora-dx-nix` only. Grant **Contents**, **Pull requests**, and **Workflows** write access. GitHub adds metadata read access. Keep the App out of ruleset bypass lists. The App needs workflow write access to propose changes to pinned Actions.
+2. Create the `dependency-maintenance` Actions environment and restrict deployment branches to `main`. Store the App client ID as environment variable `RENOVATE_APP_CLIENT_ID` and its PEM key as environment secret `RENOVATE_APP_PRIVATE_KEY`. The job exchanges the key for a short-lived token scoped to the image repository and revokes it during cleanup.
+3. Have the owner integrate the reviewed workflow, `.github/renovate.json5`, and Dependabot version-update configuration into the default branch. Keep the skip condition until the owner authorizes activation. Enable the schedule in a separate protected workflow change by removing the leading `false &&` term while keeping the repository and branch checks.
+4. Verify the first authorized run authenticates the image, scopes the installation token to the repository and opens dependency PRs against `test-image` with automerge disabled. Confirm that the dependency checks run on any resulting PR and that the scheduled job has no image publication access. Record activation, the run URL and routing evidence in the project plan.
+
+To update Renovate itself, choose the official release and retrieve its image by digest. Verify the exact digest with the workflow's publisher identity, then update the tag and digest together. Review the full-SHA Action updates through the same dependency PR process.
 
 ## Disabled tools
 
