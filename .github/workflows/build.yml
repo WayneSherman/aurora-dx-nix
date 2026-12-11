@@ -270,11 +270,18 @@ jobs:
           trap 'rm -rf -- "$workdir"' EXIT
           local_image="localhost/$IMAGE_NAME:$primary_tag"
           destination="$PUBLISH_IMAGE:$primary_tag"
-          skopeo inspect --raw "containers-storage:$local_image" > "$workdir/local.json"
-          jq -e '
+          # Use Podman's rootless namespace to access local container storage.
+          if ! podman unshare skopeo inspect --raw "containers-storage:$local_image" > "$workdir/local.json"; then
+            printf 'Failed to inspect the local rechunked OCI manifest in rootless container storage.\n' >&2
+            exit 1
+          fi
+          if ! jq -e '
             .mediaType == "application/vnd.oci.image.manifest.v1+json"
             and any(.layers[]; (.annotations["ostree.components"] // "") | type == "string" and length > 0)
-          ' "$workdir/local.json" >/dev/null
+          ' "$workdir/local.json" >/dev/null; then
+            printf 'Local manifest validation failed: expected an OCI image manifest with nonempty OSTree component annotations.\n' >&2
+            exit 1
+          fi
 
           # Compression can legitimately change layer digests and sizes. Compare the
           # configuration, manifest annotations and ordered OSTree layer annotations.
