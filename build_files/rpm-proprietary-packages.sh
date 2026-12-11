@@ -12,7 +12,7 @@ download() {
 }
 
 verified_rpm() {
-    local package=$1 url=$2 key_url=$3 fingerprint=$4
+    local package=$1 url=$2 key_url=$3 fingerprint=$4 expected_version=${5:-}
     local rpm_file="$workdir/$package.rpm" key="$workdir/$package.key"
     local rpmdb="$workdir/rpmdb-$package" primary
 
@@ -28,21 +28,38 @@ verified_rpm() {
     mkdir "$rpmdb"
     rpmkeys --dbpath "$rpmdb" --import "$key"
     rpmkeys --dbpath "$rpmdb" --define '_pkgverify_level all' --checksig "$rpm_file"
-    [[ $(rpm -qp --qf '%{NAME}.%{ARCH}' "$rpm_file" 2>/dev/null) == "$package.x86_64" ]]
+    local identity version
+    identity=$(rpm -qp --qf '%{NAME}.%{ARCH}' "$rpm_file" 2>/dev/null)
+    version=$(rpm -qp --qf '%{VERSION}-%{RELEASE}' "$rpm_file" 2>/dev/null)
+    if [[ "$identity" != "$package.x86_64" || ( -n "$expected_version" && "$version" != "$expected_version" ) ]]; then
+        printf 'Unexpected RPM identity or version for %s: %s %s\n' "$package" "$identity" "$version" >&2
+        return 1
+    fi
+    verified_versions["$package"]="$version.x86_64"
+    local checksum
+    checksum=$(sha256sum "$rpm_file")
+    jq -cn --arg name "$package" --arg version "$version.x86_64" --arg source "$url" \
+        --arg sha256 "${checksum%% *}" --arg key "$fingerprint" \
+        '{name:$name, version:$version, source:$source, sha256:$sha256, signing_key_fingerprint:$key}' \
+        >> "$workdir/artifacts.jsonl"
 }
+
+declare -A verified_versions
+bcompare_version=5.2.8-33052
+zoom_version=7.2.5.6661-1
 
 verified_rpm google-chrome-stable \
     https://dl.google.com/linux/direct/google-chrome-stable_current_x86_64.rpm \
     https://dl.google.com/linux/linux_signing_key.pub \
     EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796
 verified_rpm bcompare \
-    https://www.scootersoftware.com/files/bcompare-5.2.8.33052.x86_64.rpm \
+    "https://www.scootersoftware.com/files/bcompare-${bcompare_version%-*}.${bcompare_version##*-}.x86_64.rpm" \
     https://www.scootersoftware.com/RPM-GPG-KEY-scootersoftware \
-    8484769E2BD4790BCFD3FD44EC34ED227AFAE3F2
+    8484769E2BD4790BCFD3FD44EC34ED227AFAE3F2 "$bcompare_version"
 verified_rpm zoom \
-    https://cdn.zoom.us/prod/7.2.5.6661/zoom_x86_64.rpm \
+    "https://cdn.zoom.us/prod/${zoom_version%-*}/zoom_x86_64.rpm" \
     'https://zoom.us/linux/download/pubkey?version=6-7-5' \
-    84C365D6CC9A4886CA926BCC4F2197399706AC24
+    84C365D6CC9A4886CA926BCC4F2197399706AC24 "$zoom_version"
 
 # RPM installs through the base image's /opt symlink before payload relocation.
 if [[ -L /opt && $(realpath -m /opt) == /var/opt ]]; then
@@ -85,8 +102,14 @@ else
     exit 1
 fi
 
+for package in google-chrome-stable bcompare zoom; do
+    [[ $(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}' "$package") == "${verified_versions[$package]}" ]]
+done
 rpm -q google-chrome-stable bcompare zoom
 test -x /usr/bin/bcompare
 test -f /usr/share/applications/google-chrome.desktop
 test -f /usr/share/applications/bcompare.desktop
 test -f /usr/share/applications/Zoom.desktop
+
+install -d /usr/share/aurora-dx-nix/build-inputs
+jq -s . "$workdir/artifacts.jsonl" > /usr/share/aurora-dx-nix/build-inputs/vendor-rpms.json

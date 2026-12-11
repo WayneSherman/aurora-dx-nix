@@ -1,38 +1,39 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:best-practices",
+    "config:best-practices"
   ],
-
+  "baseBranchPatterns": [
+    "test-image"
+  ],
+  "automerge": false,
   "rebaseWhen": "never",
-
   "nix": {
     "enabled": true,
-    "managerFilePatterns": ["tests/nix/flake.nix"],
+    "managerFilePatterns": [
+      "tests/nix/flake.nix"
+    ]
   },
-
+  "lockFileMaintenance": {
+    "enabled": true,
+    "automerge": false
+  },
   "packageRules": [
     {
-      "automerge": true,
-      "matchUpdateTypes": ["pin", "pinDigest"]
-    },
-    {
-      "matchManagers": ["nix"],
-      "matchFileNames": ["tests/nix/**"],
-      "automerge": false,
-    },
-    // This prevents the default demo image used in ublue-os/image-template
-    // from being pinned as it serves no purpose there
-    {
-      "matchDatasources": ["docker"],
-      "matchPackageNames": ["ghcr.io/ublue-os/bazzite"],
-      "pinDigests": false
-    },
-    {
-      "enabled": false,
-      "matchUpdateTypes": ["digest", "pinDigest", "pin"],
-      "matchDepTypes": ["container"],
-      "matchFileNames": [".github/workflows/**.yaml", ".github/workflows/**.yml"],
-    },
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchPackageNames": [
+        "ghcr.io/ublue-os/aurora-dx"
+      ],
+      "allowedVersions": "/^stable$/",
+      "pinDigests": true
+    }
+  ],
+  // Keep tests/nix visible to the Nix manager when using config:best-practices.
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    ".github/workflows/build-disk.yml"
   ]
 }
