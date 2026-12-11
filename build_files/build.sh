@@ -5,6 +5,9 @@ set -ouex pipefail
 # Copy the contents of system_files/ of the git repo to /
 cp -avf "/ctx/system_files"/. /
 
+# Remove excluded default Flatpaks
+bash /ctx/remove-flatpaks.sh
+
 # Configure default wallpapers
 bash /ctx/wallpapers.sh
 
