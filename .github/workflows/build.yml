@@ -20,6 +20,7 @@ on:
       - '.github/workflows/build.yml'
       - '.github/scripts/check-private-ghcr.sh'
       - '.github/scripts/retain-build-record.sh'
+      - '.github/scripts/measure-build.sh'
       - '.github/actions/**'
   workflow_dispatch:
 
@@ -50,6 +51,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Record runner resources before cleanup
+        shell: bash
+        run: |
+          lscpu
+          free -h
+          df -hT / "$RUNNER_TEMP" "$GITHUB_WORKSPACE"
+
       - name: Maximize build space
         uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
 
@@ -67,6 +75,10 @@ jobs:
           set -euo pipefail
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends oras
+
+      - name: Record runner disk space after cleanup
+        shell: bash
+        run: df -hT / "$RUNNER_TEMP" "$GITHUB_WORKSPACE"
 
       - name: Print build tool versions
         shell: bash
@@ -144,14 +156,7 @@ jobs:
         id: build-image
         run: |
           printf 'BUILD_STARTED_AT=%s\n' "$(date -u +%FT%TZ)" >> "$GITHUB_ENV"
-          if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
-            if ! just build "$IMAGE_NAME" "$DEFAULT_TAG" > "$RUNNER_TEMP/private-build.log" 2>&1; then
-              printf 'Private image build failed. Reproduce on an authorized development system.\n' >&2
-              exit 1
-            fi
-          else
-            just build "$IMAGE_NAME" "$DEFAULT_TAG"
-          fi
+          bash .github/scripts/measure-build.sh build just build "$IMAGE_NAME" "$DEFAULT_TAG"
 
       - name: Print rechunker version
         shell: bash
@@ -163,14 +168,7 @@ jobs:
       - name: Rechunk with rpm-ostree
         id: rechunk
         run: |
-          if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
-            if ! just ostree-rechunk "$IMAGE_NAME" "$DEFAULT_TAG" > "$RUNNER_TEMP/private-rechunk.log" 2>&1; then
-              printf 'Private image rechunk failed. Reproduce on an authorized development system.\n' >&2
-              exit 1
-            fi
-          else
-            just ostree-rechunk "$IMAGE_NAME" "$DEFAULT_TAG"
-          fi
+          bash .github/scripts/measure-build.sh rechunk just ostree-rechunk "$IMAGE_NAME" "$DEFAULT_TAG"
 
       # If you are feeling adventurous, use the new distro agnostic rechunker
       # https://github.com/coreos/chunkah
@@ -322,6 +320,11 @@ jobs:
             esac
           done
           printf 'digest=%s\nprimary_tag=%s\n' "$digest" "$primary_tag" >> "$GITHUB_OUTPUT"
+
+      - name: Record disk space after publication
+        if: always() && steps.push-image.outcome != 'skipped'
+        shell: bash
+        run: df -hT / "$RUNNER_TEMP" "$GITHUB_WORKSPACE"
 
       - name: Check test package privacy after push
         if: github.ref == 'refs/heads/test-image'
