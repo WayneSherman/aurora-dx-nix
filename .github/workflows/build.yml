@@ -19,6 +19,7 @@ on:
       - 'cosign.pub'
       - '.github/workflows/build.yml'
       - '.github/scripts/check-private-ghcr.sh'
+      - '.github/scripts/retain-build-record.sh'
       - '.github/actions/**'
   workflow_dispatch:
 
@@ -60,6 +61,13 @@ jobs:
         with:
           # be careful when upgrading major versions
           cosign-release: 'v3.1.5'
+      - name: Install ORAS
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends oras
+
       - name: Verify pinned Aurora-DX base
         shell: bash
         run: |
@@ -67,6 +75,7 @@ jobs:
           base=$(awk '$1 == "FROM" && $2 ~ /^ghcr[.]io\/ublue-os\/aurora-dx:stable@sha256:/ {print $2}' Containerfile)
           [[ "$base" =~ ^ghcr[.]io/ublue-os/aurora-dx:stable@sha256:[0-9a-f]{64}$ ]]
           cosign verify --new-bundle-format=false --key keys/ublue-os.pub "$base" >/dev/null
+          printf 'BASE_IMAGE=%s\n' "$base" >> "$GITHUB_ENV"
 
       - name: Check Just Syntax
         shell: bash
@@ -115,17 +124,28 @@ jobs:
       - name: Build Image
         id: build-image
         run: |
-          just build \
-            ${IMAGE_NAME} \
-            ${DEFAULT_TAG}
+          printf 'BUILD_STARTED_AT=%s\n' "$(date -u +%FT%TZ)" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
+            if ! just build "$IMAGE_NAME" "$DEFAULT_TAG" > "$RUNNER_TEMP/private-build.log" 2>&1; then
+              printf 'Private image build failed. Reproduce on an authorized development system.\n' >&2
+              exit 1
+            fi
+          else
+            just build "$IMAGE_NAME" "$DEFAULT_TAG"
+          fi
 
       # This is optional, this provides smaller delta updates
       - name: Rechunk with rpm-ostree
         id: rechunk
         run: |
-          just ostree-rechunk \
-            ${IMAGE_NAME} \
-            ${DEFAULT_TAG}
+          if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
+            if ! just ostree-rechunk "$IMAGE_NAME" "$DEFAULT_TAG" > "$RUNNER_TEMP/private-rechunk.log" 2>&1; then
+              printf 'Private image rechunk failed. Reproduce on an authorized development system.\n' >&2
+              exit 1
+            fi
+          else
+            just ostree-rechunk "$IMAGE_NAME" "$DEFAULT_TAG"
+          fi
 
       # If you are feeling adventurous, use the new distro agnostic rechunker
       # https://github.com/coreos/chunkah
@@ -252,12 +272,18 @@ jobs:
           set -euo pipefail
           cosign verify --new-bundle-format=false --key cosign.pub \
             "$PUBLISH_IMAGE@$DIGEST"
-          base=$(awk '$1 == "FROM" && $2 ~ /^ghcr[.]io\/ublue-os\/aurora-dx:stable@sha256:/ {print $2}' Containerfile)
           {
             printf 'Source: `%s`\n\n' "$GITHUB_SHA"
-            printf 'Base: `%s`\n\n' "$base"
+            printf 'Base: `%s`\n\n' "$BASE_IMAGE"
             printf 'Verified image: `%s@%s`\n' "$PUBLISH_IMAGE" "$DIGEST"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain and verify the build record
+        shell: bash
+        env:
+          ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
+          DIGEST: ${{ steps.push-image.outputs.digest }}
+        run: bash .github/scripts/retain-build-record.sh
 
       - name: Update verified stream alias
         env:

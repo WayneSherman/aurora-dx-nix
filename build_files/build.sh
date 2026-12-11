@@ -29,6 +29,3 @@ fi
 
 # Install and validate repository-specific image trust
 bash /ctx/signing.sh
-
-printf 'Installed RPM inventory (NEVRA)\n'
-rpm -qa --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort

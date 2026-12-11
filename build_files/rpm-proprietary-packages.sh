@@ -36,6 +36,12 @@ verified_rpm() {
         return 1
     fi
     verified_versions["$package"]="$version.x86_64"
+    local checksum
+    checksum=$(sha256sum "$rpm_file")
+    jq -cn --arg name "$package" --arg version "$version.x86_64" --arg source "$url" \
+        --arg sha256 "${checksum%% *}" --arg key "$fingerprint" \
+        '{name:$name, version:$version, source:$source, sha256:$sha256, signing_key_fingerprint:$key}' \
+        >> "$workdir/artifacts.jsonl"
 }
 
 declare -A verified_versions
@@ -104,3 +110,6 @@ test -x /usr/bin/bcompare
 test -f /usr/share/applications/google-chrome.desktop
 test -f /usr/share/applications/bcompare.desktop
 test -f /usr/share/applications/Zoom.desktop
+
+install -d /usr/share/aurora-dx-nix/build-inputs
+jq -s . "$workdir/artifacts.jsonl" > /usr/share/aurora-dx-nix/build-inputs/vendor-rpms.json

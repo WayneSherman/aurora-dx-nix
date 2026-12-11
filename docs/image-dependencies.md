@@ -16,3 +16,13 @@ Renovate reads its repository configuration from the default branch. The propose
 The disk-image workflow and local disk generation and VM recipes are reserved for the installation-media project. Renovate skips the disabled disk workflow until that project takes over dependency maintenance. Before enabling them, pin and authenticate the tool images, verify the OS image by signed immutable digest, and validate dependency updates and media generation. The local execution guards cover the container-loading and rebuild helpers as well as the VM launch recipes.
 
 The Chunkah recipe is retained for a separate evaluation. Use the existing rpm-ostree rechunking recipe for image builds. A future Chunkah change must verify a pinned tool image with the [publisher's documented keyless Cosign identity](https://github.com/coreos/chunkah#verifying-image-signatures) before running it.
+
+## ChatGPT Desktop
+
+The private installer derives its versioned URL from the pinned package version. For an update, obtain the RPM from the official Fedora repository, verify it in an isolated RPM keyring using the checked-in OpenAI publisher key, and compare the RPM name, version, release and architecture with the intended release. Calculate SHA-256 after verifying the signature. Update the version and checksum together in a PR to `test-image`. Investigate any checksum change at the same release version and obtain approval before changing the signing key.
+
+## Build records
+
+CI reads the final RPM inventory after rechunking. It attaches `build-record.json` to the verified image digest in the same GHCR package, checks that source tags point to the digest, and reads the record back before advancing the stream alias. Private records require access to the private package. The workflow summary identifies the record's digest.
+
+To find a record, run `oras discover --artifact-type application/vnd.aurora-dx-nix.build-record.v1+json ghcr.io/OWNER/IMAGE@sha256:DIGEST`. Use `oras pull ghcr.io/OWNER/IMAGE@sha256:RECORD_DIGEST` for the record identified by the CI run. More than one run can attach a record to identical image contents.
