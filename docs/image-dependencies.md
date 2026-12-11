@@ -10,3 +10,9 @@ Use pull requests targeting `test-image` for image dependency updates. Keep auto
 | Fedora packages | The build selects Fedora repositories and enforces RPM package signatures. See [Host RPMs](rpm-host-packages.md) for repository metadata and vendor downloads. |
 
 Renovate reads its repository configuration from the default branch. The proposed config routes Renovate PRs to `test-image` and disables automatic merging. Applying it to `test-image` allows validation there. Hosted routing becomes effective after the owner integrates the configuration into the default branch and the Renovate app runs. Dependabot's overlapping GitHub Actions version updates stop when its matching configuration lands on the default branch. Check the first hosted Renovate run for a `test-image` PR and confirm CI is attached to the proposed change.
+
+## Disabled tools
+
+The disk-image workflow and local disk generation and VM recipes are reserved for the installation-media project. Before enabling them, pin and authenticate the tool images, verify the OS image by signed immutable digest, and validate dependency updates and media generation. The local execution guards cover the container-loading and rebuild helpers as well as the VM launch recipes.
+
+The Chunkah recipe is retained for a separate evaluation. Use the existing rpm-ostree rechunking recipe for image builds. A future Chunkah change must verify a pinned tool image with the [publisher's documented keyless Cosign identity](https://github.com/coreos/chunkah#verifying-image-signatures) before running it.

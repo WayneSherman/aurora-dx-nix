@@ -12,7 +12,14 @@ rpm_url="https://persistent.oaistatic.com/codex-app-prod/linux/rpm/x86_64/chatgp
 curl --proto '=https' --proto-redir '=https' --fail --location --silent --show-error \
     --retry 3 --connect-timeout 15 --max-time 300 --output "$rpm_file" "$rpm_url"
 printf '%s  %s\n' "$sha256" "$rpm_file" | sha256sum --check
-dnf5 --repo=fedora,updates,updates-archive --setopt=gpgcheck=1 \
+# Check package identity after verifying the pinned download and before installing it.
+identity=$(rpm -qp --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}' "$rpm_file" 2>/dev/null)
+if [[ "$identity" != "chatgpt $version" ]]; then
+    printf 'Unexpected ChatGPT Desktop RPM identity: %s\n' "$identity" >&2
+    exit 1
+fi
+
+dnf5 --repo=fedora,updates,updates-archive --setopt='*.pkg_gpgcheck=1' \
     --setopt='*.skip_if_unavailable=0' -y install "$rpm_file"
 dnf5 history info last
 
