@@ -68,6 +68,25 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends oras
 
+      - name: Print build tool versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          podman --version
+          skopeo --version
+          oras version
+          cosign version
+          just --version
+          if command -v go >/dev/null 2>&1; then
+            for tool in podman skopeo; do
+              if ! go version -m "$(command -v "$tool")"; then
+                printf 'Go build information unavailable for %s\n' "$tool"
+              fi
+            done
+          else
+            printf 'Go is unavailable; skipping binary build information.\n'
+          fi
+
       - name: Verify pinned Aurora-DX base
         shell: bash
         run: |
@@ -133,6 +152,12 @@ jobs:
           else
             just build "$IMAGE_NAME" "$DEFAULT_TAG"
           fi
+
+      - name: Print rechunker version
+        shell: bash
+        run: |
+          podman run --rm --pull=never --network=none --entrypoint /usr/bin/rpm-ostree \
+            "localhost/$IMAGE_NAME:$DEFAULT_TAG" --version
 
       # This is optional, this provides smaller delta updates
       - name: Rechunk with rpm-ostree
