@@ -68,6 +68,25 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends oras
 
+      - name: Print build tool versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          podman --version
+          skopeo --version
+          oras version
+          cosign version
+          just --version
+          if command -v go >/dev/null 2>&1; then
+            for tool in podman skopeo; do
+              if ! go version -m "$(command -v "$tool")"; then
+                printf 'Go build information unavailable for %s\n' "$tool"
+              fi
+            done
+          else
+            printf 'Go is unavailable; skipping binary build information.\n'
+          fi
+
       - name: Verify pinned Aurora-DX base
         shell: bash
         run: |
@@ -133,6 +152,12 @@ jobs:
           else
             just build "$IMAGE_NAME" "$DEFAULT_TAG"
           fi
+
+      - name: Print rechunker version
+        shell: bash
+        run: |
+          podman run --rm --pull=never --network=none --entrypoint /usr/bin/rpm-ostree \
+            "localhost/$IMAGE_NAME:$DEFAULT_TAG" --version
 
       # This is optional, this provides smaller delta updates
       - name: Rechunk with rpm-ostree
@@ -229,19 +254,74 @@ jobs:
         env:
           ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
         run: |
-          set -euox pipefail
-          digestfile=$(mktemp)
-          trap 'rm -f -- "$digestfile"' EXIT
-          for tag in ${ALIAS_TAGS}; do
-            if [[ "$tag" == "$DEFAULT_TAG" ]]; then
-              continue
+          set -euo pipefail
+          authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+          read -r -a aliases <<< "${ALIAS_TAGS:?}"
+          primary_tag=
+          for tag in "${aliases[@]}"; do
+            if [[ "$tag" != "$DEFAULT_TAG" ]]; then
+              primary_tag=$tag
+              break
             fi
-            podman push --digestfile="$digestfile" "$IMAGE_NAME:$tag" "$PUBLISH_IMAGE:$tag"
           done
+          : "${primary_tag:?No source tag generated}"
 
-          digest=$(< "$digestfile")
+          workdir=$(mktemp -d)
+          trap 'rm -rf -- "$workdir"' EXIT
+          local_image="localhost/$IMAGE_NAME:$primary_tag"
+          destination="$PUBLISH_IMAGE:$primary_tag"
+          # Use Podman's rootless namespace to access local container storage.
+          if ! podman unshare skopeo inspect --raw "containers-storage:$local_image" > "$workdir/local.json"; then
+            printf 'Failed to inspect the local rechunked OCI manifest in rootless container storage.\n' >&2
+            exit 1
+          fi
+          # OCI permits omission of the top-level mediaType (rpm-ostree does so).
+          if ! jq -e '
+            .schemaVersion == 2
+            and (.mediaType == null or .mediaType == "application/vnd.oci.image.manifest.v1+json")
+            and .config.mediaType == "application/vnd.oci.image.config.v1+json"
+            and any(.layers[]; (.annotations["ostree.components"] // "") | type == "string" and length > 0)
+          ' "$workdir/local.json" >/dev/null; then
+            printf 'Local manifest validation failed: expected an OCI image manifest with nonempty OSTree component annotations.\n' >&2
+            exit 1
+          fi
 
-          echo "digest=${digest}" >> $GITHUB_OUTPUT
+          # Compression can legitimately change layer digests and sizes. Compare the
+          # configuration, manifest annotations and ordered OSTree layer annotations.
+          # https://github.com/podman-container-tools/podman/issues/27796
+          for attempt in 1 2; do
+            podman push --authfile "$authfile" --digestfile="$workdir/digest" \
+              "$local_image" "$destination"
+            digest=$(< "$workdir/digest")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            skopeo inspect --raw --authfile "$authfile" "docker://$destination" > "$workdir/remote.json"
+            [[ $(skopeo manifest-digest "$workdir/remote.json") == "$digest" ]]
+
+            result=$(jq -r -s '
+              def identity: {schemaVersion, mediaType: (.mediaType // "application/vnd.oci.image.manifest.v1+json"), config, annotations: (.annotations // {}), layer_count: (.layers | length)};
+              def ostree: [.layers[] | (.annotations // {}) | with_entries(select(.key | startswith("ostree.")))];
+              .[0] as $local | .[1] as $remote |
+              ($local | ostree) as $expected | ($remote | ostree) as $actual |
+              if ($local | identity) != ($remote | identity) then "unexpected"
+              elif $expected == $actual then "match"
+              elif all(range(0; ($expected | length)); . as $i |
+                all($actual[$i] | to_entries[]; . as $entry |
+                  $expected[$i][$entry.key] == $entry.value)) then "loss"
+              else "unexpected" end
+            ' "$workdir/local.json" "$workdir/remote.json")
+            case "$result" in
+              match) break ;;
+              loss)
+                if [[ "$attempt" == 2 ]]; then
+                  printf 'Published image still lacks OSTree annotations after retry.\n' >&2
+                  exit 1
+                fi
+                printf 'Published image lost OSTree annotations; retrying once with existing registry blobs.\n' >&2
+                ;;
+              *) printf 'Unexpected published manifest metadata change.\n' >&2; exit 1 ;;
+            esac
+          done
+          printf 'digest=%s\nprimary_tag=%s\n' "$digest" "$primary_tag" >> "$GITHUB_OUTPUT"
 
       - name: Check test package privacy after push
         if: github.ref == 'refs/heads/test-image'
@@ -277,6 +357,27 @@ jobs:
             printf 'Base: `%s`\n\n' "$BASE_IMAGE"
             printf 'Verified image: `%s@%s`\n' "$PUBLISH_IMAGE" "$DIGEST"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Assign additional source tags
+        shell: bash
+        env:
+          ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
+          PRIMARY_TAG: ${{ steps.push-image.outputs.primary_tag }}
+          DIGEST: ${{ steps.push-image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          read -r -a aliases <<< "${ALIAS_TAGS:?}"
+          remaining_tags=()
+          for tag in "${aliases[@]}"; do
+            if [[ "$tag" != "$DEFAULT_TAG" && "$tag" != "$PRIMARY_TAG" ]]; then
+              remaining_tags+=("$tag")
+            fi
+          done
+          if (( ${#remaining_tags[@]} > 0 )); then
+            oras tag --registry-config "$authfile" "$PUBLISH_IMAGE@$DIGEST" "${remaining_tags[@]}"
+          fi
 
       - name: Retain and verify the build record
         shell: bash
