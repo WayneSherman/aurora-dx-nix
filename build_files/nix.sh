@@ -2,7 +2,7 @@
 
 set -ouex pipefail
 
-dnf5 --repo=fedora,updates,updates-archive --setopt=gpgcheck=1 \
+dnf5 --repo=fedora,updates,updates-archive --setopt='*.pkg_gpgcheck=1' \
     --setopt='*.skip_if_unavailable=0' -y install nix nix-daemon
 dnf5 history info last
 

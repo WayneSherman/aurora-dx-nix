@@ -17,9 +17,9 @@ Start with [README.md](README.md), `Containerfile`, `build_files/`, `system_file
 ## Branch and commit authorization
 
 - Image repo: use `test-image` for candidate development, builds, and testing. Retain signing and private publication safeguards.
-- Design repo: use persistent `main-staging` for changes intended for `main`. Create it from `main` if absent; synchronize it with `main` after owner integration.
+- Design and workstation config repos: use persistent `main-staging` in each repository for changes intended for `main`. Create it from `main` if absent; synchronize it with `main` after owner integration.
 - Commit routine changes directly to authorized branches. Use temporary branches and pull requests when isolation, review, or pre-integration validation adds value. Review and validate changes before committing or merging. Agents may merge within authorized development branches without intermediate owner approval. Remove temporary branches when no longer needed.
-- Only the owner may commit or merge into either repo's `main`. Prepare accumulated changes for owner review at the end of a project stage. Respect branch protections and task-specific review stops; do not force-push or delete persistent branches.
+- Only the owner may commit or merge into any of the three repos' `main` branches. Prepare accumulated changes for owner review at the end of a project stage. Respect branch protections and task-specific review stops; do not force-push or delete persistent branches.
 
 ## Pull request comments
 
@@ -30,7 +30,7 @@ Implement each outstanding task, validate the changes, and commit them to the ex
 ## Execution and security boundaries
 
 - Use the authenticated GitHub connector unless the owner authorizes another method. Verify the execution host, identity, and deployment; use only authorized privileges.
-- Prefer authorized SSH for guest checks and privileged commands, and the scoped Proxmox HTTP API for VM power management, snapshot creation, restoration, and recovery. Verify access first. Request manual owner assistance only for unresolved execution or recovery blockers; confirm recovery before destructive tests.
+- Prefer the [Aurora-DX remote access skill](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/development/agents/aurora-dx-agent-remote-access-skill.md) for execution from an external agent computer, including authorized guest SSH and scoped Proxmox REST API lifecycle and recovery operations. Use the [Aurora-DX local access skill](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/development/agents/aurora-dx-agent-local-access-skill.md) when ChatGPT Desktop runs directly inside the test VM. Follow the applicable skill and verify access first. Request manual owner assistance only for unresolved execution or recovery blockers; confirm recovery before destructive tests.
 - Both image branches may use the existing shared Cosign key. Protect signing credentials, keep test publication private, and never publish unapproved production images. Obtain explicit owner approval before changing trust anchors, credentials, privileged CI or publication controls, repository permissions, or production security policy.
 - Do not bypass safeguards, access unrelated credentials, or make unauthorized changes. Report unavailable capabilities rather than silently substituting environments.
 

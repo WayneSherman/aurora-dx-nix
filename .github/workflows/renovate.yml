@@ -1,0 +1,66 @@
+---
+name: Renovate dependencies
+
+on:
+  schedule:
+    - cron: '23 14 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: renovate
+  cancel-in-progress: false
+
+jobs:
+  renovate:
+    # Keep disabled until the separately approved activation and live test.
+    if: ${{ false && github.repository == 'WayneSherman/aurora-dx-nix' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    environment: dependency-maintenance
+
+    env:
+      BOT_IMAGE: docker.io/renovate/renovate:45.28.0@sha256:f9bd9ff55aac9a0ed7806bea29a6dc4e70879df74132cc8cd10767c8207e43db
+
+    steps:
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.5'
+
+      - name: Verify the pinned Renovate image
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BOT_IMAGE" =~ ^docker[.]io/renovate/renovate:[0-9]+[.][0-9]+[.][0-9]+@sha256:[0-9a-f]{64}$ ]]
+          cosign verify \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity https://github.com/renovatebot/renovate/.github/workflows/build.yml@refs/heads/main \
+            "${BOT_IMAGE%%:*}@${BOT_IMAGE##*@}" > /dev/null
+
+      - name: Create repository-scoped App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RENOVATE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+          owner: WayneSherman
+          repositories: aurora-dx-nix
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+
+      - name: Propose dependency updates
+        uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          renovate-image: ${{ env.BOT_IMAGE }}
+          mount-docker-socket: 'false'
+        env:
+          RENOVATE_PLATFORM: github
+          RENOVATE_REPOSITORIES: '["WayneSherman/aurora-dx-nix"]'
+          RENOVATE_REQUIRE_CONFIG: required
+          RENOVATE_ONBOARDING: 'false'
+          RENOVATE_FORCE: '{"automerge":false}'
+          RENOVATE_PLATFORM_COMMIT: enabled

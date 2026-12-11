@@ -17,8 +17,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.5'
+
+      - name: Verify pinned Aurora-DX base
+        shell: bash
+        env:
+          TRUST_SOURCE: ${{ github.event.pull_request.base.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          base=$(awk '$1 == "FROM" && $2 ~ /^ghcr[.]io\/ublue-os\/aurora-dx:stable@sha256:/ {print $2}' Containerfile)
+          [[ "$base" =~ ^ghcr[.]io/ublue-os/aurora-dx:stable@sha256:[0-9a-f]{64}$ ]]
+          git show "$TRUST_SOURCE:keys/ublue-os.pub" > "$RUNNER_TEMP/ublue-os.pub"
+          cosign verify --new-bundle-format=false --key "$RUNNER_TEMP/ublue-os.pub" "$base" >/dev/null
 
       - name: Install validation tools
         run: |
