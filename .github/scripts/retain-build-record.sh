@@ -10,7 +10,6 @@ set -euo pipefail
 [[ "$BASE_IMAGE" =~ ^ghcr[.]io/ublue-os/aurora-dx:stable@sha256:[0-9a-f]{64}$ ]]
 
 subject="$PUBLISH_IMAGE@$DIGEST"
-local_image="$IMAGE_NAME:$DEFAULT_TAG"
 authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
 artifact_type=application/vnd.aurora-dx-nix.build-record.v1+json
 workdir=$(mktemp -d)
@@ -20,6 +19,7 @@ cd "$workdir"
 # All source-specific tags must resolve to the same digest that was signed.
 read -r -a aliases <<< "${ALIAS_TAGS:?}"
 source_tags=()
+local_tag=
 for tag in "${aliases[@]}"; do
     [[ "$tag" != "$DEFAULT_TAG" ]] || continue
     ref="$PUBLISH_IMAGE:$tag"
@@ -28,12 +28,14 @@ for tag in "${aliases[@]}"; do
         exit 1
     fi
     source_tags+=("$ref")
+    local_tag=${local_tag:-$tag}
 done
 (( ${#source_tags[@]} > 0 ))
 jq -n '$ARGS.positional' --args "${source_tags[@]}" > source-tags.json
 
 # Inventory the final local contents after rechunking, using the same local
-# image that supplied the pushed tags. Keep the inventory out of CI output.
+# image that supplied the pushed tags. Tagging discards the local stream tag.
+local_image="$IMAGE_NAME:$local_tag"
 container=(podman run --rm --pull=never --network=none)
 "${container[@]}" --entrypoint /usr/bin/rpm "$local_image" -qa \
     --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort > rpm-nevra.txt
