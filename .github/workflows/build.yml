@@ -19,6 +19,7 @@ on:
       - 'cosign.pub'
       - '.github/workflows/build.yml'
       - '.github/scripts/check-private-ghcr.sh'
+      - '.github/scripts/retain-build-record.sh'
       - '.github/actions/**'
   workflow_dispatch:
 
@@ -60,6 +61,13 @@ jobs:
         with:
           # be careful when upgrading major versions
           cosign-release: 'v3.1.5'
+      - name: Install ORAS
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends oras
+
       - name: Verify pinned Aurora-DX base
         shell: bash
         run: |
@@ -67,6 +75,7 @@ jobs:
           base=$(awk '$1 == "FROM" && $2 ~ /^ghcr[.]io\/ublue-os\/aurora-dx:stable@sha256:/ {print $2}' Containerfile)
           [[ "$base" =~ ^ghcr[.]io/ublue-os/aurora-dx:stable@sha256:[0-9a-f]{64}$ ]]
           cosign verify --new-bundle-format=false --key keys/ublue-os.pub "$base" >/dev/null
+          printf 'BASE_IMAGE=%s\n' "$base" >> "$GITHUB_ENV"
 
       - name: Check Just Syntax
         shell: bash
@@ -115,17 +124,28 @@ jobs:
       - name: Build Image
         id: build-image
         run: |
-          just build \
-            ${IMAGE_NAME} \
-            ${DEFAULT_TAG}
+          printf 'BUILD_STARTED_AT=%s\n' "$(date -u +%FT%TZ)" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
+            if ! just build "$IMAGE_NAME" "$DEFAULT_TAG" > "$RUNNER_TEMP/private-build.log" 2>&1; then
+              printf 'Private image build failed. Reproduce on an authorized development system.\n' >&2
+              exit 1
+            fi
+          else
+            just build "$IMAGE_NAME" "$DEFAULT_TAG"
+          fi
 
       # This is optional, this provides smaller delta updates
       - name: Rechunk with rpm-ostree
         id: rechunk
         run: |
-          just ostree-rechunk \
-            ${IMAGE_NAME} \
-            ${DEFAULT_TAG}
+          if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
+            if ! just ostree-rechunk "$IMAGE_NAME" "$DEFAULT_TAG" > "$RUNNER_TEMP/private-rechunk.log" 2>&1; then
+              printf 'Private image rechunk failed. Reproduce on an authorized development system.\n' >&2
+              exit 1
+            fi
+          else
+            just ostree-rechunk "$IMAGE_NAME" "$DEFAULT_TAG"
+          fi
 
       # If you are feeling adventurous, use the new distro agnostic rechunker
       # https://github.com/coreos/chunkah
@@ -143,15 +163,17 @@ jobs:
           set -euo pipefail
           packages=$(podman run --rm --pull=never --network=none --entrypoint /usr/bin/rpm \
             "$IMAGE_NAME:$DEFAULT_TAG" -qa --qf '%{NAME}\n')
-          if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
-            if ! grep -Fxq chatgpt <<< "$packages"; then
-              echo 'ChatGPT Desktop is missing from the test image.' >&2
+          for package in chatgpt google-chrome-stable bcompare zoom; do
+            if grep -Fxq "$package" <<< "$packages"; then
+              if [[ "$GITHUB_REF" != refs/heads/test-image ]]; then
+                printf 'A public image contains private-only RPM %s.\n' "$package" >&2
+                exit 1
+              fi
+            elif [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
+              printf 'Private image is missing required RPM %s.\n' "$package" >&2
               exit 1
             fi
-          elif grep -Fxq chatgpt <<< "$packages"; then
-            echo 'A public release image contains ChatGPT Desktop.' >&2
-            exit 1
-          fi
+          done
 
       - name: Check image signature policy before publication
         shell: bash
@@ -208,11 +230,16 @@ jobs:
           ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
         run: |
           set -euox pipefail
+          digestfile=$(mktemp)
+          trap 'rm -f -- "$digestfile"' EXIT
           for tag in ${ALIAS_TAGS}; do
-            podman push --digestfile=/tmp/digestfile "$IMAGE_NAME:$tag" "$PUBLISH_IMAGE:$tag"
+            if [[ "$tag" == "$DEFAULT_TAG" ]]; then
+              continue
+            fi
+            podman push --digestfile="$digestfile" "$IMAGE_NAME:$tag" "$PUBLISH_IMAGE:$tag"
           done
 
-          digest=$(< /tmp/digestfile)
+          digest=$(< "$digestfile")
 
           echo "digest=${digest}" >> $GITHUB_OUTPUT
 
@@ -245,26 +272,34 @@ jobs:
           set -euo pipefail
           cosign verify --new-bundle-format=false --key cosign.pub \
             "$PUBLISH_IMAGE@$DIGEST"
-          base=$(awk '$1 == "FROM" && $2 ~ /^ghcr[.]io\/ublue-os\/aurora-dx:stable@sha256:/ {print $2}' Containerfile)
           {
             printf 'Source: `%s`\n\n' "$GITHUB_SHA"
-            printf 'Base: `%s`\n\n' "$base"
+            printf 'Base: `%s`\n\n' "$BASE_IMAGE"
             printf 'Verified image: `%s@%s`\n' "$PUBLISH_IMAGE" "$DIGEST"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Update test alias
-        if: github.ref == 'refs/heads/test-image'
+      - name: Retain and verify the build record
+        shell: bash
+        env:
+          ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
+          DIGEST: ${{ steps.push-image.outputs.digest }}
+        run: bash .github/scripts/retain-build-record.sh
+
+      - name: Update verified stream alias
         env:
           DIGEST: ${{ steps.push-image.outputs.digest }}
         run: |
           set -euo pipefail
-          head=$(git ls-remote --exit-code origin refs/heads/test-image | cut -f1)
+          head=$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)
           if [[ "$head" != "$GITHUB_SHA" ]]; then
-            echo 'A newer test-image revision exists; leaving :test unchanged.'
+            printf 'A newer branch revision exists; leaving :%s unchanged.\n' "$DEFAULT_TAG"
             exit 0
           fi
-          bash .github/scripts/check-private-ghcr.sh "$PUBLISH_IMAGE"
+          if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
+            bash .github/scripts/check-private-ghcr.sh "$PUBLISH_IMAGE"
+          fi
           authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+          alias="docker://$PUBLISH_IMAGE:$DEFAULT_TAG"
           skopeo copy --preserve-digests --authfile "$authfile" \
-            "docker://$PUBLISH_IMAGE@$DIGEST" "docker://$PUBLISH_IMAGE:test"
-          [[ $(skopeo inspect --authfile "$authfile" --no-tags --format '{{.Digest}}' "docker://$PUBLISH_IMAGE:test") == "$DIGEST" ]]
+            "docker://$PUBLISH_IMAGE@$DIGEST" "$alias"
+          [[ $(skopeo inspect --authfile "$authfile" --no-tags --format '{{.Digest}}' "$alias") == "$DIGEST" ]]

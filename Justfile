@@ -129,10 +129,12 @@ build $target_image=image_name $tag=default_tag:
 # Split the image for smaller updates (New)!
 rechunk $target_image=image_name $tag=default_tag:
     #!/usr/bin/env bash
+    printf '%s\n' 'Chunkah rechunking is disabled pending a separate evaluation.' >&2
+    exit 1
 
     set -xeuo pipefail
 
-    # TODO: pin chunkah image to hash once mature enough
+    # Verify the pinned upstream image with its documented keyless Cosign identity before enabling.
     # You may run into space issues on github runners as we are making a
     # complete copy of the image, which likely has no shared layers, unless your
     # base image is also using chunkah
@@ -261,6 +263,8 @@ image_name $target_image=image_name:
 
 _rootful_load_image $target_image=image_name $tag=default_tag:
     #!/usr/bin/env bash
+    printf '%s\n' 'Disk-image tooling is disabled pending the installation-media project.' >&2
+    exit 1
     set -eoux pipefail
 
     # Check if already running as root or under sudo
@@ -302,6 +306,8 @@ _rootful_load_image $target_image=image_name $tag=default_tag:
 # Example: just _rebuild-bib localhost/fedora latest qcow2 disk_config/disk.toml
 _build-bib $target_image $tag $type $config: (_rootful_load_image target_image tag)
     #!/usr/bin/env bash
+    printf '%s\n' 'Disk-image tooling is disabled pending the installation-media project.' >&2
+    exit 1
     set -euo pipefail
 
     args="--type ${type} "
@@ -337,7 +343,9 @@ _build-bib $target_image $tag $type $config: (_rootful_load_image target_image t
 #   config: The configuration file to use for the build (deafult: disk_config/disk.toml)
 
 # Example: just _rebuild-bib localhost/fedora latest qcow2 disk_config/disk.toml
-_rebuild-bib $target_image $tag $type $config: (build target_image tag) && (_build-bib target_image tag type config)
+# When enabled, build the OCI image before calling _build-bib.
+_rebuild-bib $target_image $tag $type $config:
+    @printf '%s\n' 'Disk-image tooling is disabled pending the installation-media project.' >&2; exit 1
 
 # Build a QCOW2 virtual machine image
 [group('Build Virtal Machine Image')]
@@ -366,6 +374,8 @@ rebuild-iso $target_image=("localhost/" + image_name) $tag=default_tag: && (_reb
 # Run a virtual machine with the specified image type and configuration
 _run-vm $target_image $tag $type $config:
     #!/usr/bin/env bash
+    printf '%s\n' 'Disk-image tooling is disabled pending the installation-media project.' >&2
+    exit 1
     set -eoux pipefail
 
     # Determine the image file based on the type
@@ -421,6 +431,8 @@ run-vm-iso $target_image=("localhost/" + image_name) $tag=default_tag: && (_run-
 [group('Run Virtal Machine')]
 spawn-vm rebuild="0" type="qcow2" ram="6G":
     #!/usr/bin/env bash
+    printf '%s\n' 'Disk-image tooling is disabled pending the installation-media project.' >&2
+    exit 1
 
     set -euo pipefail
 
