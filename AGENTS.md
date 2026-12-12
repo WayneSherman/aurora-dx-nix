@@ -2,7 +2,7 @@
 
 ## Scope and sources of truth
 
-This public image repo owns the Aurora-DX bootc image definition, embedded configuration, system services, CI workflows, component tests, and documentation. Host and user configuration applied to the installed OS belongs in `aurora-dx-nix-private`.
+This public image repo owns the Aurora-DX bootc image definition, embedded configuration, system services, CI workflows, component tests, and documentation. Host and user configuration applied to the installed OS belongs in `aurora-dx-nix-workstation`.
 
 Read the [development policy](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/development/development-policy.md), [system specification](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/specifications/wayne-linux-os-spec.md), terminology, relevant plan, and [testing runbook](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/development/tests/README.md) in the private design repo through authorized access. If a task explicitly identifies an authorized candidate revision, use that revision for the task without treating proposed policies as approved. Report missing access rather than guessing requirements.
 
@@ -17,7 +17,7 @@ Start with [README.md](README.md), `Containerfile`, `build_files/`, `system_file
 ## Branch and commit authorization
 
 - Image repo: use `test-image` for candidate development, builds, and testing. Retain signing and private publication safeguards.
-- Design and workstation config repos: use persistent `main-staging` in each repository for changes intended for `main`. Create it from `main` if absent; synchronize it with `main` after owner integration.
+- Design and workstation repos: use persistent `main-staging` in each repository for changes intended for `main`. Create it from `main` if absent; synchronize it with `main` after owner integration.
 - Commit routine changes directly to authorized branches. Use temporary branches and pull requests when isolation, review, or pre-integration validation adds value. Review and validate changes before committing or merging. Agents may merge within authorized development branches without intermediate owner approval. Remove temporary branches when no longer needed.
 - Only the owner may commit or merge into any of the three repos' `main` branches. Prepare accumulated changes for owner review at the end of a project stage. Respect branch protections and task-specific review stops; do not force-push or delete persistent branches.
 
