@@ -11,6 +11,9 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Print tool versions
         run: |
           podman --version
@@ -117,8 +120,8 @@ jobs:
             podman unshare skopeo inspect --raw "containers-storage:$1" > "$2.json"
             echo "Manifest summary: $2"
             jq '{mediaType, layer_count: (.layers | length), manifest_annotation_keys: ((.annotations // {}) | keys), layer_annotation_keys: ([.layers[] | (.annotations // {}) | keys[]] | unique), component_annotation_count: ([.layers[] | select(.annotations["ostree.components"] != null)] | length), component_annotation_types: ([.layers[] | .annotations["ostree.components"] | select(. != null) | type] | unique)}' "$2.json"
-            if jq -e '.mediaType == "application/vnd.oci.image.manifest.v1+json" and any(.layers[]; (.annotations["ostree.components"] // "") | type == "string" and length > 0)' "$2.json" >/dev/null; then
-              echo "Production manifest validation: PASS"
+            if [[ $(jq -rs -f "$GITHUB_WORKSPACE/.github/scripts/compare-oci-manifests.jq" "$2.json" "$2.json") == match ]]; then
+              echo "Publication manifest validation: PASS"
             else
               echo "Production manifest validation: FAIL"
             fi
@@ -154,43 +157,19 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends oras
           oras version
-          cat > validate.jq <<'JQ'
-          .schemaVersion == 2
-          and (.mediaType == null or .mediaType == "application/vnd.oci.image.manifest.v1+json")
-          and .config.mediaType == "application/vnd.oci.image.config.v1+json"
-          and any(.layers[]; (.annotations["ostree.components"] // "") | type == "string" and length > 0)
-          JQ
-          cat > compare.jq <<'JQ'
-          def identity: {schemaVersion, mediaType: (.mediaType // "application/vnd.oci.image.manifest.v1+json"), config, annotations: (.annotations // {}), layer_count: (.layers | length)};
-          def ostree: [.layers[] | (.annotations // {}) | with_entries(select(.key | startswith("ostree.")))];
-          .[0] as $local | .[1] as $remote |
-          ($local | ostree) as $expected | ($remote | ostree) as $actual |
-          if ($local | identity) != ($remote | identity) then "unexpected"
-          elif $expected == $actual then "match"
-          elif all(range(0; ($expected | length)); . as $i |
-            all($actual[$i] | to_entries[]; . as $entry |
-              $expected[$i][$entry.key] == $entry.value)) then "loss"
-          else "unexpected" end
-          JQ
-          jq -e -f validate.jq after-tagging.json >/dev/null
-          echo "Corrected validation accepts real rechunked manifest"
+          cp "$GITHUB_WORKSPACE/.github/scripts/compare-oci-manifests.jq" compare.jq
+          [[ $(jq -rs -f compare.jq after-tagging.json after-tagging.json) == match ]]
           jq '.mediaType = "application/vnd.oci.image.manifest.v1+json"' after-tagging.json > explicit.json
-          jq -e -f validate.jq explicit.json >/dev/null
           [[ $(jq -rs -f compare.jq after-tagging.json explicit.json) == match ]]
           for mutation in '.mediaType = "application/vnd.docker.distribution.manifest.v2+json"' '.config.mediaType = "invalid"' '.schemaVersion = 1' 'del(.layers[].annotations["ostree.components"])'; do
             jq "$mutation" after-tagging.json > invalid.json
-            if jq -e -f validate.jq invalid.json >/dev/null; then
-              echo "Incorrectly accepted mutation: $mutation"
-              exit 1
-            fi
+            [[ $(jq -rs -f compare.jq invalid.json invalid.json) == unexpected ]]
           done
-          echo "All four invalid manifests rejected"
-          # Test the comparator's loss and unexpected-change branches independently.
           jq 'del(.layers[].annotations["ostree.components"])' after-tagging.json > lost.json
           [[ $(jq -rs -f compare.jq after-tagging.json lost.json) == loss ]]
-          jq '.config.digest = "sha256:invalid"' after-tagging.json > changed.json
+          jq '.config.digest = ("sha256:" + ("0" * 64))' after-tagging.json > changed.json
           [[ $(jq -rs -f compare.jq after-tagging.json changed.json) == unexpected ]]
-          echo "Comparator classifies annotation loss and rejects configuration changes"
+          echo "Shared publication comparator passed validation and loss fixtures"
 
           # Only the disposable local registry receives the public Fedora fixture.
           podman run -d --name manifest-test-registry -p 127.0.0.1:5000:5000 docker.io/library/registry:2
@@ -218,8 +197,8 @@ jobs:
               *) echo "Unexpected manifest metadata change"; exit 1 ;;
             esac
           done
-          oras tag --plain-http --registry-config registry-auth.json "$repo@$digest" source-extra-1 source-extra-2
-          for tag in source source-extra-1 source-extra-2; do
+          oras tag --plain-http --registry-config registry-auth.json "$repo@$digest" stream
+          for tag in source stream; do
             skopeo inspect --tls-verify=false --raw --authfile registry-auth.json "docker://$repo:$tag" > tag.json
             [[ $(skopeo manifest-digest tag.json) == "$digest" ]]
             echo "Verified digest for $tag: $digest"

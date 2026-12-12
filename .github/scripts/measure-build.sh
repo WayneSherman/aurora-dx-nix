@@ -7,23 +7,25 @@ label=$1
 shift
 (( $# > 0 ))
 # Initialize container storage and measure the filesystem actually used.
-graphroot=$(podman info --format '{{.Store.GraphRoot}}')
-workdir=$(mktemp -d)
+if ! graphroot=$(podman info --format '{{.Store.GraphRoot}}') || ! workdir=$(mktemp -d); then
+    printf 'Resource measurements unavailable; running command normally.\n' >&2
+    exec "$@"
+fi
 sampler_pid=
 cleanup() {
     if [[ -n "$sampler_pid" ]]; then
         kill "$sampler_pid" 2>/dev/null || true
         wait "$sampler_pid" 2>/dev/null || true
     fi
-    rm -rf -- "$workdir"
+    rm -rf -- "$workdir" || true
 }
 trap cleanup EXIT
 
 sample() {
     local now available memavailable memtotal
-    now=$(date +%s)
-    available=$(df -B1 --output=avail "$graphroot" | tail -n 1)
-    read -r memtotal memavailable < <(awk '/^MemTotal:/ {t=$2} /^MemAvailable:/ {a=$2} END {print t,a}' /proc/meminfo)
+    now=$(date +%s) || return 1
+    available=$(df -B1 --output=avail "$graphroot" | tail -n 1) || return 1
+    read -r memtotal memavailable < <(awk '/^MemTotal:/ {t=$2} /^MemAvailable:/ {a=$2} END {print t,a}' /proc/meminfo) || return 1
     # Aggregate CPU counters include container processes, not just the Podman client.
     awk -v time="$now" -v disk="$available" -v total="$memtotal" -v avail="$memavailable" '
         /^cpu / {print time, disk, total-avail, $2+$3+$4+$5+$6+$7+$8+$9, $5, $6, $9; exit}
@@ -31,11 +33,15 @@ sample() {
 }
 
 printf '\nResource measurement: %s\n' "$label"
-df -hT "$graphroot"
-sample > "$workdir/samples"
+df -hT "$graphroot" || true
+if ! sample > "$workdir/samples"; then
+    printf 'Resource measurements unavailable; running command normally.\n' >&2
+    cleanup
+    exec "$@"
+fi
 (
     while sleep 5; do
-        sample >> "$workdir/samples"
+        sample >> "$workdir/samples" || break
     done
 ) &
 sampler_pid=$!
@@ -47,7 +53,7 @@ elapsed=$((SECONDS - start))
 kill "$sampler_pid" 2>/dev/null || true
 wait "$sampler_pid" 2>/dev/null || true
 sampler_pid=
-sample >> "$workdir/samples"
+sample >> "$workdir/samples" || printf 'Final resource sample unavailable.\n' >&2
 
 # Approximate runner-wide totals and sampled extrema, not per-process attribution.
 awk -v label="$label" -v elapsed="$elapsed" -v status="$status" '
