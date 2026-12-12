@@ -19,153 +19,46 @@ jobs:
           podman --version
           skopeo --version
           id
-      - name: Prepare small local OCI image
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/fixture"
-          printf 'test\n' > "$RUNNER_TEMP/fixture/probe"
-          printf 'FROM scratch\nCOPY probe /probe\n' > "$RUNNER_TEMP/fixture/Containerfile"
-          podman build --format oci --network=none --pull=never -t localhost/manifest-probe:local "$RUNNER_TEMP/fixture"
-      - name: Test local manifest access
-        shell: bash
-        run: |
-          set -euo pipefail
-          image=localhost/manifest-probe:local
-          cd "$RUNNER_TEMP"
-          if skopeo inspect --raw "containers-storage:$image" > direct.json; then
-            jq -e '.schemaVersion == 2 and (.layers | length > 0)' direct.json
-            echo "Direct access succeeded"
-          else
-            echo "Direct access failed"
-          fi
-          if podman unshare skopeo inspect --raw "containers-storage:$image" > unshare.json; then
-            jq -e '.schemaVersion == 2 and (.layers | length > 0)' unshare.json
-            echo "Podman unshare access succeeded"
-          else
-            echo "Podman unshare access failed"
-            exit 1
-          fi
-          if test -s direct.json; then
-            cmp direct.json unshare.json
-          fi
-
-      - name: Create annotated OCI fixture
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          podman unshare skopeo copy --format oci \
-            containers-storage:localhost/manifest-probe:local oci:annotated:probe
-          python3 - <<'PY'
-          import hashlib
-          import json
-          from pathlib import Path
-
-          layout = Path("annotated")
-          index_path = layout / "index.json"
-          index = json.loads(index_path.read_text())
-          descriptor = index["manifests"][0]
-          manifest = json.loads((layout / "blobs" / "sha256" / descriptor["digest"].split(":")[1]).read_bytes())
-          assert manifest["layers"], "Fixture has no layers"
-          manifest["layers"][0]["annotations"] = {
-              "ostree.components": '["synthetic-component"]',
-              "ostree.probe": "synthetic-test-value"
-          }
-          manifest["annotations"] = {"org.opencontainers.image.title": "synthetic OSTree probe"}
-          data = json.dumps(manifest, separators=(",", ":")).encode()
-          digest = hashlib.sha256(data).hexdigest()
-          (layout / "blobs" / "sha256" / digest).write_bytes(data)
-          descriptor.update(digest="sha256:" + digest, size=len(data))
-          index_path.write_text(json.dumps(index))
-          Path("expected.json").write_bytes(data)
-          PY
-          jq -e '.layers[0].annotations["ostree.components"] == "[\"synthetic-component\"]"' expected.json
-          podman unshare skopeo copy --preserve-digests \
-            oci:annotated:probe containers-storage:localhost/manifest-probe:annotated
-      - name: Verify annotated manifest in rootless storage
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          podman unshare skopeo inspect --raw \
-            containers-storage:localhost/manifest-probe:annotated > inspected.json
-          jq -e '.mediaType == "application/vnd.oci.image.manifest.v1+json"
-            and any(.layers[]; (.annotations["ostree.components"] // "") | type == "string" and length > 0)' inspected.json
-          for name in expected inspected; do
-            jq -S '{mediaType, config, annotations: (.annotations // {}), layers: [.layers[] | (.annotations // {}) | with_entries(select(.key | startswith("ostree.")))]}' "$name.json" > "$name.metadata.json"
-          done
-          diff -u expected.metadata.json inspected.metadata.json
-          cmp expected.json inspected.json
-          jq '.layers[].annotations' inspected.json
-          echo "Annotated OCI manifest preserved byte-for-byte"
-
-      - name: Build small Fedora RPM fixture
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.5'
+      - name: Build public Fedora bootc fixture
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/rpm-fixture"
-          cat > "$RUNNER_TEMP/rpm-fixture/Containerfile" <<'EOF'
-          FROM quay.io/fedora/fedora-bootc:45
-          RUN dnf -y --setopt=install_weak_deps=False install rpm-ostree && dnf clean all
-          EOF
+          printf 'FROM quay.io/fedora/fedora-bootc:45\n' > "$RUNNER_TEMP/rpm-fixture/Containerfile"
           podman build --format oci -t localhost/rpm-probe:local "$RUNNER_TEMP/rpm-fixture"
-          podman run --rm --pull=never --network=none --entrypoint /usr/bin/rpm-ostree localhost/rpm-probe:local --version
-      - name: Rechunk RPM fixture and compare tagging stages
+          podman run --rm --pull=never --network=none --entrypoint /usr/bin/rpm rpm-probe:local -qa | LC_ALL=C sort > "$RUNNER_TEMP/before-rpms"
+      - name: Run the actual Chunkah recipe
         shell: bash
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP"
-          inspect() {
-            podman unshare skopeo inspect --raw "containers-storage:$1" > "$2.json"
-            echo "Manifest summary: $2"
-            jq '{mediaType, layer_count: (.layers | length), manifest_annotation_keys: ((.annotations // {}) | keys), layer_annotation_keys: ([.layers[] | (.annotations // {}) | keys[]] | unique), component_annotation_count: ([.layers[] | select(.annotations["ostree.components"] != null)] | length), component_annotation_types: ([.layers[] | .annotations["ostree.components"] | select(. != null) | type] | unique)}' "$2.json"
-            if [[ $(jq -rs -f "$GITHUB_WORKSPACE/.github/scripts/compare-oci-manifests.jq" "$2.json" "$2.json") == match ]]; then
-              echo "Publication manifest validation: PASS"
-            else
-              echo "Publication manifest validation: FAIL"
-            fi
-          }
-          inspect localhost/rpm-probe:local before-rechunk
-          GRAPHROOT="$(podman info --format '{{.Store.GraphRoot}}')"
-          podman run --rm --pull=never --privileged \
-            --mount=type=image,src=rpm-probe:local,target=/rpm-ostree \
-            --mount=type=bind,src="$GRAPHROOT",target=/run/host-container-storage,rw \
-            --mount=type=tmpfs,target=/run/rpm-ostree-storage \
-            --entrypoint /usr/bin/rpm-ostree \
-            localhost/rpm-probe:local \
-            compose build-chunked-oci \
-            --max-layers 127 --format-version=2 --bootc --rootfs /rpm-ostree \
-            --output 'containers-storage:[overlay@/run/host-container-storage+/run/rpm-ostree-storage]localhost/rpm-probe:local'
-          inspect localhost/rpm-probe:local after-rechunk
-          IMAGE=$(podman inspect rpm-probe:local | jq -r '.[].Id')
-          podman untag "$IMAGE"
-          podman tag "$IMAGE" rpm-probe:source-tag
-          inspect localhost/rpm-probe:source-tag after-tagging
-          if cmp after-rechunk.json after-tagging.json; then
-            echo "Tagging preserved manifest byte-for-byte"
-          else
-            echo "Tagging changed manifest"
-            exit 1
-          fi
+          just rechunk rpm-probe local
+          podman run --rm --pull=never --network=none --entrypoint /usr/bin/rpm rpm-probe:local -qa | LC_ALL=C sort > "$RUNNER_TEMP/after-rpms"
+          cmp "$RUNNER_TEMP/before-rpms" "$RUNNER_TEMP/after-rpms"
+          podman image inspect rpm-probe:local | jq -e '.[0].Config.Labels | .["containers.bootc"] == "1" and (has("ostree.commit") | not) and (has("ostree.final-diffid") | not)'
+          podman unshare skopeo inspect --raw containers-storage:localhost/rpm-probe:local > "$RUNNER_TEMP/after-rechunk.json"
+          jq '{mediaType, layers: (.layers | length), annotated: ([.layers[] | select(.annotations["org.chunkah.component"] != null)] | length)}' "$RUNNER_TEMP/after-rechunk.json"
 
-      - name: Test corrected validation and local registry publication
+      - name: Test manifest validation and local registry publication
         shell: bash
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
           cp "$GITHUB_WORKSPACE/.github/scripts/compare-oci-manifests.jq" compare.jq
-          [[ $(jq -rs -f compare.jq after-tagging.json after-tagging.json) == match ]]
-          jq '.mediaType = "application/vnd.oci.image.manifest.v1+json"' after-tagging.json > explicit.json
-          [[ $(jq -rs -f compare.jq after-tagging.json explicit.json) == match ]]
-          for mutation in '.mediaType = "application/vnd.docker.distribution.manifest.v2+json"' '.config.mediaType = "invalid"' '.schemaVersion = 1' 'del(.layers[].annotations["ostree.components"])'; do
-            jq "$mutation" after-tagging.json > invalid.json
+          [[ $(jq -rs -f compare.jq after-rechunk.json after-rechunk.json) == match ]]
+          jq '.mediaType = "application/vnd.oci.image.manifest.v1+json"' after-rechunk.json > explicit.json
+          [[ $(jq -rs -f compare.jq after-rechunk.json explicit.json) == match ]]
+          for mutation in '.mediaType = "application/vnd.docker.distribution.manifest.v2+json"' '.config.mediaType = "invalid"' '.schemaVersion = 1' 'del(.layers[].annotations["org.chunkah.component"])'; do
+            jq "$mutation" after-rechunk.json > invalid.json
             [[ $(jq -rs -f compare.jq invalid.json invalid.json) == unexpected ]]
           done
-          jq 'del(.layers[].annotations["ostree.components"])' after-tagging.json > lost.json
-          [[ $(jq -rs -f compare.jq after-tagging.json lost.json) == loss ]]
-          jq '.config.digest = ("sha256:" + ("0" * 64))' after-tagging.json > changed.json
-          [[ $(jq -rs -f compare.jq after-tagging.json changed.json) == unexpected ]]
+          jq 'del(.layers[].annotations["org.chunkah.component"])' after-rechunk.json > lost.json
+          [[ $(jq -rs -f compare.jq after-rechunk.json lost.json) == loss ]]
+          jq '.config.digest = ("sha256:" + ("0" * 64))' after-rechunk.json > changed.json
+          [[ $(jq -rs -f compare.jq after-rechunk.json changed.json) == unexpected ]]
           echo "Shared publication comparator passed validation and loss fixtures"
 
           # Only the disposable local registry receives the public Fedora fixture.
@@ -181,12 +74,12 @@ jobs:
           for attempt in 1 2; do
             echo "Publication attempt $attempt"
             podman push --tls-verify=false --authfile registry-auth.json --digestfile=published.digest \
-              localhost/rpm-probe:source-tag "$repo:source"
+              localhost/rpm-probe:local "$repo:source"
             digest=$(< published.digest)
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
             skopeo inspect --tls-verify=false --raw --authfile registry-auth.json "docker://$repo:source" > remote.json
             [[ $(skopeo manifest-digest remote.json) == "$digest" ]]
-            result=$(jq -rs -f compare.jq after-tagging.json remote.json)
+            result=$(jq -rs -f compare.jq after-rechunk.json remote.json)
             echo "Publication metadata comparison: $result"
             case "$result" in
               match) break ;;

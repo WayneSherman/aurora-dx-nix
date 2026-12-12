@@ -129,12 +129,13 @@ build $target_image=image_name $tag=default_tag:
 # Split the image for smaller updates (New)!
 rechunk $target_image=image_name $tag=default_tag:
     #!/usr/bin/env bash
-    printf '%s\n' 'Chunkah rechunking is disabled pending a separate evaluation.' >&2
-    exit 1
-
     set -xeuo pipefail
 
-    # Verify the pinned upstream image with its documented keyless Cosign identity before enabling.
+    # Authenticate the exact upstream tool before executing it.
+    CHUNKAH_IMAGE="quay.io/coreos/chunkah:v0.7.1@sha256:71e593421c5de7dcc7c8c5c50e98d3bac572055a76f399f61a491d123c20a523"
+    cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+      --certificate-identity-regexp '^https://github\.com/coreos/chunkah/' "$CHUNKAH_IMAGE" >/dev/null
+    podman pull "$CHUNKAH_IMAGE"
     # You may run into space issues on github runners as we are making a
     # complete copy of the image, which likely has no shared layers, unless your
     # base image is also using chunkah
@@ -147,11 +148,11 @@ rechunk $target_image=image_name $tag=default_tag:
     trap 'rm -f "${CHUNKAH_CONFIG_FILE}"; rm -rf "${CHUNKAH_OUTPUT_DIR}"' EXIT
     podman inspect "${target_image}:${tag}" > "${CHUNKAH_CONFIG_FILE}"
 
-    podman run --rm \
+    podman run --rm --pull=never --network=none \
       --mount=type=image,src="${target_image}:${tag}",target=/chunkah \
       -v "${CHUNKAH_CONFIG_FILE}:/chunkah-config.json:ro,Z" \
       -v "${CHUNKAH_OUTPUT_DIR}:/run/out:Z" \
-      quay.io/coreos/chunkah:latest \
+      "$CHUNKAH_IMAGE" \
       build \
       --verbose \
       --compressed \
@@ -161,8 +162,8 @@ rechunk $target_image=image_name $tag=default_tag:
       --config /chunkah-config.json \
       --output oci:/run/out/chunked
 
-    CHUNKED_IMAGE="$(podman pull "oci:${CHUNKAH_OUTPUT_DIR}/chunked")"
-    podman tag "${CHUNKED_IMAGE}" "${target_image}:${tag}"
+    podman unshare skopeo copy --preserve-digests "oci:${CHUNKAH_OUTPUT_DIR}/chunked" "containers-storage:localhost/${target_image}:${tag}"
+    podman run --rm --pull=never --network=none --entrypoint /usr/bin/bootc "${target_image}:${tag}" container lint
 
 # Split the image for smaller updates (Classical)!
 ostree-rechunk $target_image=image_name $tag=default_tag:

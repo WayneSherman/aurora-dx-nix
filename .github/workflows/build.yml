@@ -151,20 +151,10 @@ jobs:
           printf 'BUILD_STARTED_AT=%s\n' "$(date -u +%FT%TZ)" >> "$GITHUB_ENV"
           bash .github/scripts/measure-build.sh build just build "$IMAGE_NAME" "$DEFAULT_TAG"
 
-      - name: Print rechunker version
-        continue-on-error: true
-        shell: bash
-        run: |
-          podman run --rm --pull=never --network=none --entrypoint /usr/bin/rpm-ostree \
-            "localhost/$IMAGE_NAME:$DEFAULT_TAG" --version
-
-      # This is optional, this provides smaller delta updates
-      - name: Rechunk with rpm-ostree
+      - name: Rechunk with Chunkah
         id: rechunk
         run: |
-          bash .github/scripts/measure-build.sh rechunk just ostree-rechunk "$IMAGE_NAME" "$DEFAULT_TAG"
-
-      # Chunkah remains disabled pending its separate evaluation in the Justfile.
+          bash .github/scripts/measure-build.sh rechunk just rechunk "$IMAGE_NAME" "$DEFAULT_TAG"
 
       - name: Check image packages before publication
         shell: bash
@@ -226,11 +216,11 @@ jobs:
           compare=.github/scripts/compare-oci-manifests.jq
           podman unshare skopeo inspect --raw "containers-storage:$local_image" > "$workdir/local.json"
           if [[ $(jq -rs -f "$compare" "$workdir/local.json" "$workdir/local.json") != match ]]; then
-            printf 'Local manifest lacks required OCI/OSTree metadata.\n' >&2
+            printf 'Local manifest lacks required OCI/Chunkah metadata.\n' >&2
             exit 1
           fi
 
-          # Work around https://github.com/podman-container-tools/podman/issues/27796.
+          # Preserve Chunkah layer metadata even if Podman drops annotations on first push.
           # Compression can change layer digests; compare config and annotations.
           for attempt in 1 2; do
             podman push --authfile "$authfile" --digestfile="$workdir/digest" "$local_image" "$destination"
@@ -243,10 +233,10 @@ jobs:
               match) break ;;
               loss)
                 if [[ "$attempt" == 2 ]]; then
-                  printf 'Published image still lacks matching OSTree annotations after retry.\n' >&2
+                  printf 'Published image still lacks matching Chunkah annotations after retry.\n' >&2
                   exit 1
                 fi
-                printf 'Published OSTree layer annotations differ; retrying once with existing registry blobs.\n' >&2
+                printf 'Published Chunkah layer annotations differ; retrying once with existing registry blobs.\n' >&2
                 ;;
               *) printf 'Unexpected published manifest identity change.\n' >&2; exit 1 ;;
             esac
