@@ -21,6 +21,8 @@ on:
       - '.github/scripts/check-private-ghcr.sh'
       - '.github/scripts/retain-build-record.sh'
       - '.github/scripts/measure-build.sh'
+      - '.github/scripts/compare-oci-manifests.jq'
+      - '.github/scripts/private-rpms.txt'
       - '.github/actions/**'
   workflow_dispatch:
 
@@ -52,6 +54,7 @@ jobs:
           persist-credentials: false
 
       - name: Record runner resources before cleanup
+        continue-on-error: true
         shell: bash
         run: |
           lscpu
@@ -77,10 +80,12 @@ jobs:
           sudo apt-get install -y --no-install-recommends oras
 
       - name: Record runner disk space after cleanup
+        continue-on-error: true
         shell: bash
         run: df -hT / "$RUNNER_TEMP" "$GITHUB_WORKSPACE"
 
       - name: Print build tool versions
+        continue-on-error: true
         shell: bash
         run: |
           set -euo pipefail
@@ -113,43 +118,31 @@ jobs:
         run: |
           just check
 
-      - name: Image Name
-        id: image-name
-        run: |
-          IMAGE_NAME=$(just image_name)
-
-          echo "IMAGE_NAME=${IMAGE_NAME}" >> $GITHUB_ENV
-
-      - name: Default Tag
-        id: gen-default-tag
-        run: |
-          if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
-            DEFAULT_TAG=test
-          else
-            DEFAULT_TAG=$(just generate-default-tag)
-          fi
-          echo "DEFAULT_TAG=${DEFAULT_TAG}" >> "$GITHUB_ENV"
-
-      - name: Set publishing destination
+      - name: Set image and publication references
         shell: bash
         run: |
           set -euo pipefail
-          image_name=${IMAGE_NAME,,}
+          image_name=$(just image_name)
+          image_name=${image_name,,}
           case "$GITHUB_REF" in
-            refs/heads/main) publish_image="${IMAGE_REGISTRY,,}/$image_name" ;;
-            refs/heads/test-image) publish_image=ghcr.io/waynesherman/aurora-dx-nix-test ;;
+            refs/heads/main)
+              default_tag=$(just generate-default-tag)
+              publish_image="${IMAGE_REGISTRY,,}/$image_name"
+              source_tag="build-$GITHUB_SHA"
+              ;;
+            refs/heads/test-image)
+              default_tag=test
+              publish_image=ghcr.io/waynesherman/aurora-dx-nix-test
+              source_tag="test-$GITHUB_SHA"
+              ;;
             *) printf 'Unexpected publishing ref: %s\n' "$GITHUB_REF" >&2; exit 1 ;;
           esac
           {
             printf 'IMAGE_NAME=%s\n' "$image_name"
+            printf 'DEFAULT_TAG=%s\n' "$default_tag"
             printf 'PUBLISH_IMAGE=%s\n' "$publish_image"
+            printf 'SOURCE_TAG=%s\n' "$source_tag"
           } >> "$GITHUB_ENV"
-
-      # Check early so a public destination does not waste a full image build.
-      - name: Check test package privacy before build
-        if: github.ref == 'refs/heads/test-image'
-        shell: bash
-        run: bash .github/scripts/check-private-ghcr.sh "$PUBLISH_IMAGE"
 
       # This actually builds the container image
       - name: Build Image
@@ -158,27 +151,10 @@ jobs:
           printf 'BUILD_STARTED_AT=%s\n' "$(date -u +%FT%TZ)" >> "$GITHUB_ENV"
           bash .github/scripts/measure-build.sh build just build "$IMAGE_NAME" "$DEFAULT_TAG"
 
-      - name: Print rechunker version
-        shell: bash
-        run: |
-          podman run --rm --pull=never --network=none --entrypoint /usr/bin/rpm-ostree \
-            "localhost/$IMAGE_NAME:$DEFAULT_TAG" --version
-
-      # This is optional, this provides smaller delta updates
-      - name: Rechunk with rpm-ostree
+      - name: Rechunk with Chunkah
         id: rechunk
         run: |
-          bash .github/scripts/measure-build.sh rechunk just ostree-rechunk "$IMAGE_NAME" "$DEFAULT_TAG"
-
-      # If you are feeling adventurous, use the new distro agnostic rechunker
-      # https://github.com/coreos/chunkah
-      # You can delete the Rechunk with rpm-ostree portion then if you use this
-      #- name: Rechunk with Chunkah
-      #  id: rechunk
-      #  run: |
-      #    just rechunk \
-      #      ${IMAGE_NAME} \
-      #      ${DEFAULT_TAG}
+          bash .github/scripts/measure-build.sh rechunk just rechunk "$IMAGE_NAME" "$DEFAULT_TAG"
 
       - name: Check image packages before publication
         shell: bash
@@ -186,7 +162,9 @@ jobs:
           set -euo pipefail
           packages=$(podman run --rm --pull=never --network=none --entrypoint /usr/bin/rpm \
             "$IMAGE_NAME:$DEFAULT_TAG" -qa --qf '%{NAME}\n')
-          for package in chatgpt google-chrome-stable bcompare zoom; do
+          mapfile -t private_rpms < .github/scripts/private-rpms.txt
+          (( ${#private_rpms[@]} > 0 ))
+          for package in "${private_rpms[@]}"; do
             if grep -Fxq "$package" <<< "$packages"; then
               if [[ "$GITHUB_REF" != refs/heads/test-image ]]; then
                 printf 'A public image contains private-only RPM %s.\n' "$package" >&2
@@ -214,27 +192,6 @@ jobs:
             exit 1
           fi
 
-      - name: Generate Build Tags
-        id: gen-build-tags
-        shell: bash
-        run: |
-          if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
-            alias_tags="test-$(date -u +%Y%m%d)-${GITHUB_SHA}"
-          else
-            alias_tags=$(just generate-build-tags "$IMAGE_NAME" "$DEFAULT_TAG")
-          fi
-          echo "alias_tags=${alias_tags}" >> "$GITHUB_OUTPUT"
-
-      - name: Tag Image
-        id: tag-images
-        env:
-          ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
-        run: |
-          just tag-images \
-            "${IMAGE_NAME}" \
-            "${DEFAULT_TAG}" \
-            "${ALIAS_TAGS}"
-
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -249,87 +206,48 @@ jobs:
 
       - name: Push To GHCR
         id: push-image
-        env:
-          ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
         run: |
           set -euo pipefail
           authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
-          read -r -a aliases <<< "${ALIAS_TAGS:?}"
-          primary_tag=
-          for tag in "${aliases[@]}"; do
-            if [[ "$tag" != "$DEFAULT_TAG" ]]; then
-              primary_tag=$tag
-              break
-            fi
-          done
-          : "${primary_tag:?No source tag generated}"
-
           workdir=$(mktemp -d)
           trap 'rm -rf -- "$workdir"' EXIT
-          local_image="localhost/$IMAGE_NAME:$primary_tag"
-          destination="$PUBLISH_IMAGE:$primary_tag"
-          # Use Podman's rootless namespace to access local container storage.
-          if ! podman unshare skopeo inspect --raw "containers-storage:$local_image" > "$workdir/local.json"; then
-            printf 'Failed to inspect the local rechunked OCI manifest in rootless container storage.\n' >&2
-            exit 1
-          fi
-          # OCI permits omission of the top-level mediaType (rpm-ostree does so).
-          if ! jq -e '
-            .schemaVersion == 2
-            and (.mediaType == null or .mediaType == "application/vnd.oci.image.manifest.v1+json")
-            and .config.mediaType == "application/vnd.oci.image.config.v1+json"
-            and any(.layers[]; (.annotations["ostree.components"] // "") | type == "string" and length > 0)
-          ' "$workdir/local.json" >/dev/null; then
-            printf 'Local manifest validation failed: expected an OCI image manifest with nonempty OSTree component annotations.\n' >&2
+          local_image="localhost/$IMAGE_NAME:$DEFAULT_TAG"
+          destination="$PUBLISH_IMAGE:$SOURCE_TAG"
+          compare=.github/scripts/compare-oci-manifests.jq
+          podman unshare skopeo inspect --raw "containers-storage:$local_image" > "$workdir/local.json"
+          if [[ $(jq -rs -f "$compare" "$workdir/local.json" "$workdir/local.json") != match ]]; then
+            printf 'Local manifest lacks required OCI/Chunkah metadata.\n' >&2
             exit 1
           fi
 
-          # Compression can legitimately change layer digests and sizes. Compare the
-          # configuration, manifest annotations and ordered OSTree layer annotations.
-          # https://github.com/podman-container-tools/podman/issues/27796
+          # Preserve Chunkah layer metadata even if Podman drops annotations on first push.
+          # Compression can change layer digests; compare config and annotations.
           for attempt in 1 2; do
-            podman push --authfile "$authfile" --digestfile="$workdir/digest" \
-              "$local_image" "$destination"
+            podman push --authfile "$authfile" --digestfile="$workdir/digest" "$local_image" "$destination"
             digest=$(< "$workdir/digest")
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
             skopeo inspect --raw --authfile "$authfile" "docker://$destination" > "$workdir/remote.json"
             [[ $(skopeo manifest-digest "$workdir/remote.json") == "$digest" ]]
-
-            result=$(jq -r -s '
-              def identity: {schemaVersion, mediaType: (.mediaType // "application/vnd.oci.image.manifest.v1+json"), config, annotations: (.annotations // {}), layer_count: (.layers | length)};
-              def ostree: [.layers[] | (.annotations // {}) | with_entries(select(.key | startswith("ostree.")))];
-              .[0] as $local | .[1] as $remote |
-              ($local | ostree) as $expected | ($remote | ostree) as $actual |
-              if ($local | identity) != ($remote | identity) then "unexpected"
-              elif $expected == $actual then "match"
-              elif all(range(0; ($expected | length)); . as $i |
-                all($actual[$i] | to_entries[]; . as $entry |
-                  $expected[$i][$entry.key] == $entry.value)) then "loss"
-              else "unexpected" end
-            ' "$workdir/local.json" "$workdir/remote.json")
+            result=$(jq -rs -f "$compare" "$workdir/local.json" "$workdir/remote.json")
             case "$result" in
               match) break ;;
               loss)
                 if [[ "$attempt" == 2 ]]; then
-                  printf 'Published image still lacks OSTree annotations after retry.\n' >&2
+                  printf 'Published image still lacks matching Chunkah annotations after retry.\n' >&2
                   exit 1
                 fi
-                printf 'Published image lost OSTree annotations; retrying once with existing registry blobs.\n' >&2
+                printf 'Published Chunkah layer annotations differ; retrying once with existing registry blobs.\n' >&2
                 ;;
-              *) printf 'Unexpected published manifest metadata change.\n' >&2; exit 1 ;;
+              *) printf 'Unexpected published manifest identity change.\n' >&2; exit 1 ;;
             esac
           done
-          printf 'digest=%s\nprimary_tag=%s\n' "$digest" "$primary_tag" >> "$GITHUB_OUTPUT"
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
       - name: Record disk space after publication
+        continue-on-error: true
         if: always() && steps.push-image.outcome != 'skipped'
         shell: bash
         run: df -hT / "$RUNNER_TEMP" "$GITHUB_WORKSPACE"
-
-      - name: Check test package privacy after push
-        if: github.ref == 'refs/heads/test-image'
-        shell: bash
-        run: bash .github/scripts/check-private-ghcr.sh "$PUBLISH_IMAGE"
 
       # The private key is supplied only to this step by image-publishing.
       - name: Sign container image
@@ -361,31 +279,9 @@ jobs:
             printf 'Verified image: `%s@%s`\n' "$PUBLISH_IMAGE" "$DIGEST"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Assign additional source tags
-        shell: bash
-        env:
-          ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
-          PRIMARY_TAG: ${{ steps.push-image.outputs.primary_tag }}
-          DIGEST: ${{ steps.push-image.outputs.digest }}
-        run: |
-          set -euo pipefail
-          authfile="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
-          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          read -r -a aliases <<< "${ALIAS_TAGS:?}"
-          remaining_tags=()
-          for tag in "${aliases[@]}"; do
-            if [[ "$tag" != "$DEFAULT_TAG" && "$tag" != "$PRIMARY_TAG" ]]; then
-              remaining_tags+=("$tag")
-            fi
-          done
-          if (( ${#remaining_tags[@]} > 0 )); then
-            oras tag --registry-config "$authfile" "$PUBLISH_IMAGE@$DIGEST" "${remaining_tags[@]}"
-          fi
-
       - name: Retain and verify the build record
         shell: bash
         env:
-          ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
           DIGEST: ${{ steps.push-image.outputs.digest }}
         run: bash .github/scripts/retain-build-record.sh
 

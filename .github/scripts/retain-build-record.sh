@@ -3,7 +3,7 @@
 set -euo pipefail
 
 # Called after the workflow has verified the signature on the pushed digest.
-: "${IMAGE_NAME:?}" "${DEFAULT_TAG:?}" "${PUBLISH_IMAGE:?}" "${DIGEST:?}" "${BASE_IMAGE:?}" "${BUILD_STARTED_AT:?}"
+: "${IMAGE_NAME:?}" "${DEFAULT_TAG:?}" "${SOURCE_TAG:?}" "${PUBLISH_IMAGE:?}" "${DIGEST:?}" "${BASE_IMAGE:?}" "${BUILD_STARTED_AT:?}"
 : "${GITHUB_SHA:?}" "${GITHUB_REF_NAME:?}" "${GITHUB_STEP_SUMMARY:?}" "${GITHUB_WORKSPACE:?}"
 : "${GITHUB_SERVER_URL:?}" "${GITHUB_REPOSITORY:?}" "${GITHUB_RUN_ID:?}" "${GITHUB_RUN_ATTEMPT:?}"
 [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -16,26 +16,10 @@ workdir=$(mktemp -d)
 trap 'rm -rf -- "$workdir"' EXIT
 cd "$workdir"
 
-# All source-specific tags must resolve to the same digest that was signed.
-read -r -a aliases <<< "${ALIAS_TAGS:?}"
-source_tags=()
-local_tag=
-for tag in "${aliases[@]}"; do
-    [[ "$tag" != "$DEFAULT_TAG" ]] || continue
-    ref="$PUBLISH_IMAGE:$tag"
-    if [[ $(skopeo inspect --authfile "$authfile" --no-tags --format '{{.Digest}}' "docker://$ref") != "$DIGEST" ]]; then
-        printf 'Source tag did not resolve to the verified image: %s\n' "$ref" >&2
-        exit 1
-    fi
-    source_tags+=("$ref")
-    local_tag=${local_tag:-$tag}
-done
-(( ${#source_tags[@]} > 0 ))
-jq -n '$ARGS.positional' --args "${source_tags[@]}" > source-tags.json
-
-# Inventory the final local contents after rechunking, using the same local
-# image that supplied the pushed tags. Tagging discards the local stream tag.
-local_image="$IMAGE_NAME:$local_tag"
+# The source tag must resolve to the signed digest. Keep the original local tag.
+ref="$PUBLISH_IMAGE:$SOURCE_TAG"
+[[ $(skopeo inspect --authfile "$authfile" --no-tags --format '{{.Digest}}' "docker://$ref") == "$DIGEST" ]]
+local_image="$IMAGE_NAME:$DEFAULT_TAG"
 container=(podman run --rm --pull=never --network=none)
 "${container[@]}" --entrypoint /usr/bin/rpm "$local_image" -qa \
     --qf '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' | LC_ALL=C sort > rpm-nevra.txt
@@ -46,8 +30,8 @@ case "$GITHUB_REF_NAME" in
         "${container[@]}" --entrypoint /usr/bin/cat "$local_image" \
             /usr/share/aurora-dx-nix/build-inputs/vendor-rpms.json \
             /usr/share/aurora-dx-nix/build-inputs/chatgpt.json |
-            jq -es '
-                add | select((map(.name) | sort) == ["bcompare", "chatgpt", "google-chrome-stable", "zoom"])
+            jq -es --rawfile expected "$GITHUB_WORKSPACE/.github/scripts/private-rpms.txt" '
+                add | select((map(.name) | sort) == ($expected | split("\n") | map(select(length > 0)) | sort))
                 | select(all(.[]; (.sha256 | test("^[a-f0-9]{64}$")) and
                     (.signing_key_fingerprint | test("^[A-F0-9]{40}$")) and
                     (.source | startswith("https://")) and (.version | length > 0)))
@@ -56,6 +40,10 @@ case "$GITHUB_REF_NAME" in
     main) printf '[]\n' > downloads.json ;;
     *) exit 1 ;;
 esac
+
+# The verified tool reference is declared once in the active Just recipe.
+chunkah=$(awk -F'"' '/^[[:space:]]*CHUNKAH_IMAGE="/ {print $2}' "$GITHUB_WORKSPACE/Justfile")
+[[ "$chunkah" =~ ^quay[.]io/coreos/chunkah:v[0-9.]+@sha256:[0-9a-f]{64}$ ]]
 
 # These are the pinned Actions from this source revision's publishing workflow.
 awk '$1 == "uses:" {print $2}' "$GITHUB_WORKSPACE/.github/workflows/build.yml" |
@@ -67,14 +55,14 @@ jq -n \
     --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" \
     --arg start "$BUILD_STARTED_AT" --arg time "$(date -u +%FT%TZ)" --arg base "$BASE_IMAGE" --arg ref "$PUBLISH_IMAGE" --arg digest "$DIGEST" \
     --arg podman "$(podman --version)" --arg skopeo "$(skopeo --version)" --arg just "$(just --version)" \
-    --arg cosign "$(cosign version)" --arg oras "$(oras version)" \
-    --slurpfile tags source-tags.json --slurpfile downloads downloads.json --slurpfile actions actions.json \
+    --arg cosign "$(cosign version)" --arg oras "$(oras version)" --arg chunkah "$chunkah" \
+    --arg source_tag "$ref" --slurpfile downloads downloads.json --slurpfile actions actions.json \
     --rawfile inventory rpm-nevra.txt '{
         schema_version: 1,
         build: {source_commit:$source, source_branch:$branch, run_url:$run, started_at_utc:$start, recorded_at_utc:$time},
         inputs: {base_image:$base, base_signature_verified:true, downloaded_rpms:$downloads[0],
-            actions:$actions[0], tools:{podman:$podman, skopeo:$skopeo, just:$just, cosign:$cosign, oras:$oras}},
-        image: {repository:$ref, manifest_digest:$digest, signature_verified:true, source_tags:$tags[0]},
+            actions:$actions[0], tools:{chunkah:$chunkah, podman:$podman, skopeo:$skopeo, just:$just, cosign:$cosign, oras:$oras}},
+        image: {repository:$ref, manifest_digest:$digest, signature_verified:true, source_tags:[$source_tag]},
         rpm_nevra: ($inventory | split("\n") | map(select(length > 0)))
     }' > build-record.json
 
