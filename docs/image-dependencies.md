@@ -28,7 +28,9 @@ To update Renovate itself, choose the official release and retrieve its image by
 
 The disk-image workflow and local disk generation and VM recipes are reserved for the installation-media project. Renovate skips the disabled disk workflow until that project takes over dependency maintenance. Before enabling them, pin and authenticate the tool images, verify the OS image by signed immutable digest, and validate dependency updates and media generation. The local execution guards cover the container-loading and rebuild helpers as well as the VM launch recipes.
 
-The Chunkah recipe is retained for a separate evaluation. Use the existing rpm-ostree rechunking recipe for image builds. A future Chunkah change must verify a pinned tool image with the [publisher's documented keyless Cosign identity](https://github.com/coreos/chunkah#verifying-image-signatures) before running it.
+## Chunkah rechunker
+
+The build uses the upstream Chunkah container pinned by release tag and digest in `Justfile`. The recipe verifies the [publisher's documented keyless Cosign identity](https://github.com/coreos/chunkah#verifying-image-signatures) before pulling and running it. To update, resolve the intended upstream release tag with `skopeo inspect --raw docker://quay.io/coreos/chunkah:<tag>`, calculate the raw manifest SHA-256, verify the exact reference with Cosign, and update the single pin in a reviewed PR. The build record includes the exact tool reference. Chunkah produces a plain bootc image using the upstream `/sysroot/` pruning and OSTree-label removal options; the recipe runs `bootc container lint` on the result. The previous rpm-ostree recipe remains available for comparison and recovery. CI compares Chunkah layer annotations, not OSTree annotations. Verify bootc switch, update, rollback and persistent data on a disposable VM before accepting this changed image format.
 
 ## ChatGPT Desktop
 
