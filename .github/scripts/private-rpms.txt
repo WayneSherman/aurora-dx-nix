@@ -1,0 +1,4 @@
+bcompare
+chatgpt
+google-chrome-stable
+zoom
