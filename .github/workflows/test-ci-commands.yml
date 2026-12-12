@@ -123,7 +123,7 @@ jobs:
             if [[ $(jq -rs -f "$GITHUB_WORKSPACE/.github/scripts/compare-oci-manifests.jq" "$2.json" "$2.json") == match ]]; then
               echo "Publication manifest validation: PASS"
             else
-              echo "Production manifest validation: FAIL"
+              echo "Publication manifest validation: FAIL"
             fi
           }
           inspect localhost/rpm-probe:local before-rechunk
@@ -154,9 +154,6 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends oras
-          oras version
           cp "$GITHUB_WORKSPACE/.github/scripts/compare-oci-manifests.jq" compare.jq
           [[ $(jq -rs -f compare.jq after-tagging.json after-tagging.json) == match ]]
           jq '.mediaType = "application/vnd.oci.image.manifest.v1+json"' after-tagging.json > explicit.json
@@ -197,10 +194,11 @@ jobs:
               *) echo "Unexpected manifest metadata change"; exit 1 ;;
             esac
           done
-          oras tag --plain-http --registry-config registry-auth.json "$repo@$digest" stream
+          skopeo copy --preserve-digests --src-tls-verify=false --dest-tls-verify=false --authfile registry-auth.json \
+            "docker://$repo@$digest" "docker://$repo:stream"
           for tag in source stream; do
             skopeo inspect --tls-verify=false --raw --authfile registry-auth.json "docker://$repo:$tag" > tag.json
             [[ $(skopeo manifest-digest tag.json) == "$digest" ]]
             echo "Verified digest for $tag: $digest"
           done
-          echo "Local registry publication and ORAS tagging passed"
+          echo "Local registry publication and digest-preserving stream assignment passed"
