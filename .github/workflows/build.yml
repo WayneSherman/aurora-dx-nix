@@ -172,7 +172,9 @@ jobs:
           set -euo pipefail
           packages=$(podman run --rm --pull=never --network=none --entrypoint /usr/bin/rpm \
             "$IMAGE_NAME:$DEFAULT_TAG" -qa --qf '%{NAME}\n')
-          while IFS= read -r package; do
+          mapfile -t private_rpms < .github/scripts/private-rpms.txt
+          (( ${#private_rpms[@]} > 0 ))
+          for package in "${private_rpms[@]}"; do
             if grep -Fxq "$package" <<< "$packages"; then
               if [[ "$GITHUB_REF" != refs/heads/test-image ]]; then
                 printf 'A public image contains private-only RPM %s.\n' "$package" >&2
@@ -182,7 +184,7 @@ jobs:
               printf 'Private image is missing required RPM %s.\n' "$package" >&2
               exit 1
             fi
-          done < .github/scripts/private-rpms.txt
+          done
 
       - name: Check image signature policy before publication
         shell: bash
