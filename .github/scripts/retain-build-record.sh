@@ -41,6 +41,10 @@ case "$GITHUB_REF_NAME" in
     *) exit 1 ;;
 esac
 
+# The verified tool reference is declared once in the active Just recipe.
+chunkah=$(awk -F'"' '/^[[:space:]]*CHUNKAH_IMAGE="/ {print $2}' "$GITHUB_WORKSPACE/Justfile")
+[[ "$chunkah" =~ ^quay[.]io/coreos/chunkah:v[0-9.]+@sha256:[0-9a-f]{64}$ ]]
+
 # These are the pinned Actions from this source revision's publishing workflow.
 awk '$1 == "uses:" {print $2}' "$GITHUB_WORKSPACE/.github/workflows/build.yml" |
     jq -nR '[inputs | select(length > 0)] | select(length > 0 and all(.[]; test("@[a-f0-9]{40}$")))'         > actions.json
@@ -51,13 +55,13 @@ jq -n \
     --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" \
     --arg start "$BUILD_STARTED_AT" --arg time "$(date -u +%FT%TZ)" --arg base "$BASE_IMAGE" --arg ref "$PUBLISH_IMAGE" --arg digest "$DIGEST" \
     --arg podman "$(podman --version)" --arg skopeo "$(skopeo --version)" --arg just "$(just --version)" \
-    --arg cosign "$(cosign version)" --arg oras "$(oras version)" \
+    --arg cosign "$(cosign version)" --arg oras "$(oras version)" --arg chunkah "$chunkah" \
     --arg source_tag "$ref" --slurpfile downloads downloads.json --slurpfile actions actions.json \
     --rawfile inventory rpm-nevra.txt '{
         schema_version: 1,
         build: {source_commit:$source, source_branch:$branch, run_url:$run, started_at_utc:$start, recorded_at_utc:$time},
         inputs: {base_image:$base, base_signature_verified:true, downloaded_rpms:$downloads[0],
-            actions:$actions[0], tools:{podman:$podman, skopeo:$skopeo, just:$just, cosign:$cosign, oras:$oras}},
+            actions:$actions[0], tools:{chunkah:$chunkah, podman:$podman, skopeo:$skopeo, just:$just, cosign:$cosign, oras:$oras}},
         image: {repository:$ref, manifest_digest:$digest, signature_verified:true, source_tags:[$source_tag]},
         rpm_nevra: ($inventory | split("\n") | map(select(length > 0)))
     }' > build-record.json
