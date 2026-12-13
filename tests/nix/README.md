@@ -267,7 +267,7 @@ sudo bash "$guest_test" check-bad-boot "$candidate"
   procedures. Image build/signing, guest execution and hardware acceptance
   are later authorized stages.
 
-[plan]: https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/plans/plan-nix-integration.md#6-test-authoring-and-execution
+[plan]: https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/plans/image/completed/plan-nix-integration.md#6-test-authoring-and-execution
 [design]: https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/architecture/nix-integration-implementation-design.md
 [trust]: https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/development/tests/README.md
 [auth]: https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/specifications/test-image-customization.md#owner-configuration
