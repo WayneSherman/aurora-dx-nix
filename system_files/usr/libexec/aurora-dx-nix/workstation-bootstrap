@@ -253,7 +253,7 @@ last_applied=$("$mise" bootstrap status --last-applied --json) ||
 
 printf 'Mise will adopt %s into %s and apply it immediately.\n' "$branch" "$checkout"
 confirm 'Apply this configuration now?' || fail 'Cancelled before adoption.'
-if ! MISE_SYSTEM_PACKAGES_SUDO=false "$mise" bootstrap --adopt "$origin?ref=$branch"; then
+if ! "$mise" bootstrap --adopt "$origin?ref=$branch"; then
     fail 'Adoption or application failed. Review the output. If the checkout was created, resolve the failure and resume with mise bootstrap.'
 fi
 check_checkout
