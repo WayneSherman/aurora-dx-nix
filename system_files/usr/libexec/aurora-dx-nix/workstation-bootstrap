@@ -68,7 +68,7 @@ done
 shopt -u nullglob
 
 check_checkout() {
-    local top head upstream changes local_commits
+    local top head upstream changes local_commits path
     [[ -O $checkout && ! -L $checkout ]] || fail "Review the ownership or link at $checkout."
     top=$(git -C "$checkout" rev-parse --show-toplevel 2>/dev/null) ||
         fail "Existing mise configuration at $checkout must be reviewed before adoption."
@@ -86,11 +86,24 @@ check_checkout() {
         fail "The mise checkout tracks $upstream; expected origin/$branch."
     [[ -z $(git -C "$checkout" config --get core.sshCommand) ]] ||
         fail 'The mise checkout has a custom Git SSH command.'
-    changes=$(git -C "$checkout" status --porcelain=v1 --untracked-files=all --ignored --ignore-submodules=none)
+    changes=$(git -C "$checkout" status --porcelain=v1 --untracked-files=all --ignore-submodules=none)
     if [[ -n $changes ]]; then
         printf '%s\n' "$changes" >&2
-        fail 'Review the local, untracked or ignored files in the mise checkout.'
+        fail 'Review the local or untracked files in the mise checkout.'
     fi
+    # Ignore unrelated generated files, but flag native mise configuration and task inputs.
+    # Explicitly referenced inputs outside these locations must be reviewed with their component.
+    git -C "$checkout" ls-files --others --ignored --exclude-standard -z |
+    while IFS= read -r -d '' path; do
+        case "$path" in
+            config*.toml|mise*.toml|.mise*.toml|.tool-versions|.env*|conf.d/*.toml|.mise/*.toml|mise/*.toml|.config/mise/*.toml)
+                fail "Review the ignored mise configuration input: $path." ;;
+            tasks/*|mise-tasks/*|.mise-tasks/*|.mise/tasks/*|mise/tasks/*|.config/mise/tasks/*|conf.d/*/tasks/*)
+                if [[ $path == *.toml || -x "$checkout/$path" || -L "$checkout/$path" ]]; then
+                    fail "Review the ignored mise task input: $path."
+                fi ;;
+        esac
+    done
     local_commits=$(git -C "$checkout" rev-list --count '@{upstream}..HEAD')
     [[ $local_commits == 0 ]] || fail 'The mise checkout has local commits beyond its upstream.'
 }
@@ -122,13 +135,10 @@ check_ssh_config() {
     awk -v key="$key" -v hosts="$known_hosts" '
         $0 == "hostname github.com" { host = 1 }
         $0 == "user git" { user = 1 }
-        $0 == "port 22" { port = 1 }
         $0 == "identitiesonly yes" { only = 1 }
         $0 == "stricthostkeychecking true" || $0 == "stricthostkeychecking yes" { strict = 1 }
-        $0 == "hostkeyalgorithms ssh-ed25519" { ed25519 = 1 }
         $0 == "userknownhostsfile " hosts { pin = 1 }
         $0 == "globalknownhostsfile none" { no_global = 1 }
-        $0 == "preferredauthentications publickey" { publickey = 1 }
         $0 == "forwardagent no" { no_forward = 1 }
         $0 == "updatehostkeys false" || $0 == "updatehostkeys no" { no_update = 1 }
         $1 == "identityfile" {
@@ -140,8 +150,8 @@ check_ssh_config() {
         $1 == "verifyhostkeydns" && $2 != "false" && $2 != "no" { conflict = 1 }
         $1 == "hostkeyalias" && $2 != "github.com" { conflict = 1 }
         END {
-            exit !(host && user && port && only && strict && ed25519 && pin && no_global &&
-                publickey && no_forward && no_update && identity && identities == 1 && !conflict)
+            exit !(host && user && only && strict && pin && no_global &&
+                no_forward && no_update && identity && identities == 1 && !conflict)
         }
     '
 }
@@ -223,12 +233,6 @@ else
     fi
 fi
 
-if $adopted; then
-    printf 'Already adopted %s at %s.\n' "$branch" "$(git -C "$checkout" rev-parse HEAD)"
-    printf 'Use mise bootstrap status to check application, or mise bootstrap to resume an interrupted apply.\n'
-    exit 0
-fi
-
 found_mise=$(command -v mise || :)
 [[ -z $found_mise || $(realpath -- "$found_mise") == "$(realpath -- "$mise")" ]] ||
     fail "Resolve the conflicting mise binary at $found_mise."
@@ -238,6 +242,12 @@ fi
 help=$("$mise" bootstrap --help) || fail 'The installed Homebrew mise lacks bootstrap support.'
 [[ $help == *--adopt* && $help == *--update* && $help == *status* && $help == *--dry-run* ]] ||
     fail 'Update mise with Aurora Homebrew before adopting the workstation configuration.'
+if $adopted; then
+    printf 'Already adopted %s at %s.\n' "$branch" "$(git -C "$checkout" rev-parse HEAD)"
+    printf 'Use mise bootstrap status to check application, or mise bootstrap to resume an interrupted apply.\n'
+    exit 0
+fi
+
 last_applied=$("$mise" bootstrap status --last-applied --json) ||
     fail 'The installed Homebrew mise cannot report completed bootstrap runs.'
 
