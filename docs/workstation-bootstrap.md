@@ -17,9 +17,7 @@ existing SSH agent or answer the SSH prompt.
 
 The helper checks repository read access and asks for confirmation before mise
 adopts and immediately applies the approved `main` branch. The resulting
-checkout is normally at `~/.config/mise`. Run mise as the primary user; native mise resources may use sudo for
-owner-approved host changes. Sensitive operations retain their required
-interactive authorization. An explicitly authorized VM test can use
+checkout is normally at `~/.config/mise`. An explicitly authorized VM test can use
 `ujust workstation-bootstrap test/<branch>`.
 
 ## Status, application and recovery
@@ -29,12 +27,9 @@ or missing mise. If the global configuration directory already contains files,
 the helper preserves them, ensures authentication and mise are available, and
 exits without adopting, applying or updating configuration. It does not validate
 the existing checkout or scan its contents. Review the existing repository and
-configuration before resuming an interrupted apply with native mise. Use Homebrew's mise from your regular user shell. Mise uses its native privilege elevation when required; do not run the entire
-bootstrap with sudo. Normal commands require no environment-variable prefix.
-Sudo may reuse cached authorization. Custom tasks must observe the same
-owner-approved scope and sensitive-operation authorization requirements.
-If a previous experimental deployment left a local mise sudo override,
-review it and remove only that obsolete restriction before testing.
+configuration before resuming an interrupted apply with native mise. Use
+Homebrew's mise from your regular user shell. Mise may request sudo
+authorization when needed.
 
 | Operation | Command |
 | --- | --- |
