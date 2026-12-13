@@ -24,11 +24,12 @@ interactive authorization. An explicitly authorized VM test can use
 
 ## Status, application and recovery
 
-Review local config, edits or Git history reported by the helper and preserve
-them before resolving a conflict. Rerun the helper if setup stopped before
-adoption. If mise created the checkout and application was interrupted, check
-the checkout with the helper, resolve the failure, then resume with native
-mise. Use Homebrew's mise from your regular user shell. Mise uses its native privilege elevation when required; do not run the entire
+Rerun the helper if setup stopped before adoption or to restore SSH access
+or missing mise. If the global configuration directory already contains files,
+the helper preserves them, ensures authentication and mise are available, and
+exits without adopting, applying or updating configuration. It does not validate
+the existing checkout or scan its contents. Review the existing repository and
+configuration before resuming an interrupted apply with native mise. Use Homebrew's mise from your regular user shell. Mise uses its native privilege elevation when required; do not run the entire
 bootstrap with sudo. Normal commands require no environment-variable prefix.
 Sudo may reuse cached authorization. Custom tasks must observe the same
 owner-approved scope and sensitive-operation authorization requirements.
@@ -48,7 +49,8 @@ Unrelated ignored logs and caches are permitted; do not reference unreviewed
 local files from managed configuration or tasks. For a review before updating,
 fetch and inspect the incoming diff with Git. After a successful application,
 record the checkout's `git rev-parse HEAD` and verify the expected result.
-The helper reports an existing checkout without reapplying or updating it.
+Use native Git and mise tools for these checks and any conflict resolution;
+the helper does not manage the checkout after initial adoption.
 
 If the key is lost or compromised, revoke its deploy key on GitHub. To replace
 a retired or compromised key, move only
