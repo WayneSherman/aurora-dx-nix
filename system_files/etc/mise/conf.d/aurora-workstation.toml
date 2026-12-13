@@ -1,3 +1,0 @@
-# Default to unprivileged mise operations; authorize host changes separately.
-[settings]
-system_packages.sudo = false
