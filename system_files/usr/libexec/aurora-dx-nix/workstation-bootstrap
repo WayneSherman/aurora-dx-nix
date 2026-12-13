@@ -56,67 +56,29 @@ for setting in MISE_CONFIG_DIR MISE_CONFIG_FILE MISE_GLOBAL_CONFIG_FILE \
     [[ ! -v $setting ]] || fail "Unset $setting before running this helper."
 done
 
-# The mise child runs in the checkout and can discover config in its parents.
-shopt -s nullglob
-for input in "$HOME"/.miserc*.toml "$HOME"/.tool-versions \
-    "$HOME"/.config/mise*.toml "$config_home"/miserc*.toml \
-    "$config_home"/mise*.toml "$config_home"/.mise*.toml \
-    "$config_home"/.tool-versions "$config_home"/.miserc*.toml \
-    "$HOME"/mise*.toml "$HOME"/.mise*.toml "$HOME"/.mise; do
-    [[ ! -e $input && ! -L $input ]] || fail "Review the existing mise input at $input."
-done
-shopt -u nullglob
-
-check_checkout() {
-    local top head upstream changes local_commits path
-    [[ -O $checkout && ! -L $checkout ]] || fail "Review the ownership or link at $checkout."
-    top=$(git -C "$checkout" rev-parse --show-toplevel 2>/dev/null) ||
-        fail "Existing mise configuration at $checkout must be reviewed before adoption."
-    [[ $top == "$(realpath -- "$checkout")" ]] ||
-        fail "Existing mise configuration at $checkout is part of another checkout."
-    [[ $(git -C "$checkout" config --get-all remote.origin.url) == "$origin" &&
-        $(git -C "$checkout" remote get-url origin) == "$origin" ]] ||
-        fail 'The mise checkout has a different or rewritten origin.'
-    head=$(git -C "$checkout" symbolic-ref --quiet HEAD) ||
-        fail 'The mise checkout has a detached HEAD.'
-    [[ $head == "refs/heads/$branch" ]] || fail "The mise checkout is on $head; expected $branch."
-    upstream=$(git -C "$checkout" rev-parse --symbolic-full-name '@{upstream}' 2>/dev/null) ||
-        fail 'The mise checkout has no upstream branch.'
-    [[ $upstream == "refs/remotes/origin/$branch" ]] ||
-        fail "The mise checkout tracks $upstream; expected origin/$branch."
-    [[ -z $(git -C "$checkout" config --get core.sshCommand) ]] ||
-        fail 'The mise checkout has a custom Git SSH command.'
-    changes=$(git -C "$checkout" status --porcelain=v1 --untracked-files=all --ignore-submodules=none)
-    if [[ -n $changes ]]; then
-        printf '%s\n' "$changes" >&2
-        fail 'Review the local or untracked files in the mise checkout.'
-    fi
-    # Ignore unrelated generated files, but flag native mise configuration and task inputs.
-    # Explicitly referenced inputs outside these locations must be reviewed with their component.
-    git -C "$checkout" ls-files --others --ignored --exclude-standard -z |
-    while IFS= read -r -d '' path; do
-        case "$path" in
-            config*.toml|mise*.toml|.mise*.toml|.tool-versions|.env*|conf.d/*.toml|.mise/*.toml|mise/*.toml|.config/mise/*.toml)
-                fail "Review the ignored mise configuration input: $path." ;;
-            tasks/*|mise-tasks/*|.mise-tasks/*|.mise/tasks/*|mise/tasks/*|.config/mise/tasks/*|conf.d/*/tasks/*)
-                if [[ $path == *.toml || -x "$checkout/$path" || -L "$checkout/$path" ]]; then
-                    fail "Review the ignored mise task input: $path."
-                fi ;;
-        esac
-    done
-    local_commits=$(git -C "$checkout" rev-list --count '@{upstream}..HEAD')
-    [[ $local_commits == 0 ]] || fail 'The mise checkout has local commits beyond its upstream.'
-}
-
+# Existing configuration is not managed by the initial bootstrap helper.
+# Preserve it, including non-Git configuration, and leave review to the owner.
 adopted=false
-[[ ! -L $checkout ]] || fail "Review the existing mise link at $checkout."
-if [[ -e $checkout ]]; then
-    [[ -d $checkout && -r $checkout && -x $checkout && -O $checkout ]] ||
+if [[ -e $checkout || -L $checkout ]]; then
+    if [[ ! -d $checkout || -L $checkout || ! -O $checkout || ! -r $checkout || ! -x $checkout ]]; then
         fail "Review the existing mise configuration at $checkout."
+    fi
     if [[ -n $(ls -A -- "$checkout") ]]; then
-        check_checkout
         adopted=true
     fi
+fi
+
+if ! $adopted; then
+    # The mise child runs in the checkout and can discover config in its parents.
+    shopt -s nullglob
+    for input in "$HOME"/.miserc*.toml "$HOME"/.tool-versions \
+        "$HOME"/.config/mise*.toml "$config_home"/miserc*.toml \
+        "$config_home"/mise*.toml "$config_home"/.mise*.toml \
+        "$config_home"/.tool-versions "$config_home"/.miserc*.toml \
+        "$HOME"/mise*.toml "$HOME"/.mise*.toml "$HOME"/.mise; do
+        [[ ! -e $input && ! -L $input ]] || fail "Review the existing mise input at $input."
+    done
+    shopt -u nullglob
 fi
 
 [[ $(git ls-remote --get-url "$origin") == "$origin" ]] ||
@@ -239,15 +201,16 @@ found_mise=$(command -v mise || :)
 if [[ ! -x $mise ]]; then
     "$brew" install mise
 fi
-help=$("$mise" bootstrap --help) || fail 'The installed Homebrew mise lacks bootstrap support.'
-[[ $help == *--adopt* && $help == *--update* && $help == *status* && $help == *--dry-run* ]] ||
-    fail 'Update mise with Aurora Homebrew before adopting the workstation configuration.'
 if $adopted; then
-    printf 'Already adopted %s at %s.\n' "$branch" "$(git -C "$checkout" rev-parse HEAD)"
-    printf 'Use mise bootstrap status to check application, or mise bootstrap to resume an interrupted apply.\n'
+    printf 'Existing mise configuration at %s; left unchanged.\n' "$checkout"
+    printf 'Review the repository and local configuration before using native mise commands.\n'
+    printf 'Use mise bootstrap status, mise bootstrap, or mise bootstrap --update as appropriate.\n'
     exit 0
 fi
 
+help=$("$mise" bootstrap --help) || fail 'The installed Homebrew mise lacks bootstrap support.'
+[[ $help == *--adopt* && $help == *--update* && $help == *status* && $help == *--dry-run* ]] ||
+    fail 'Update mise with Aurora Homebrew before adopting the workstation configuration.'
 last_applied=$("$mise" bootstrap status --last-applied --json) ||
     fail 'The installed Homebrew mise cannot report completed bootstrap runs.'
 
@@ -256,7 +219,9 @@ confirm 'Apply this configuration now?' || fail 'Cancelled before adoption.'
 if ! "$mise" bootstrap --adopt "$origin?ref=$branch"; then
     fail 'Adoption or application failed. Review the output. If the checkout was created, resolve the failure and resume with mise bootstrap.'
 fi
-check_checkout
+[[ $(git -C "$checkout" remote get-url origin) == "$origin" &&
+    $(git -C "$checkout" symbolic-ref --quiet --short HEAD) == "$branch" ]] ||
+    fail 'Review the adopted repository origin and branch.'
 result=$("$mise" bootstrap status --last-applied --json)
 [[ $result != null && $result != "$last_applied" ]] ||
     fail 'The checkout was adopted, but mise did not record a completed apply. Review the output before resuming.'
