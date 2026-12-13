@@ -4,6 +4,7 @@ Custom bootc OCI image based on Universal Blue Aurora-DX stable (Linux amd64).
 The [Nix integration](docs/nix-integration.md) describes native Fedora Nix,
 persistent storage, daemon access, and recovery.
 [Flatpak defaults](docs/flatpak-defaults.md) covers image provisioning and verification.
+[Workstation bootstrap](docs/workstation-bootstrap.md) covers initial repository access and configuration adoption.
 
 - Registry image `ghcr.io/waynesherman/aurora-dx-nix`
 - Base digest pinned in `Containerfile` and verified against `keys/ublue-os.pub`

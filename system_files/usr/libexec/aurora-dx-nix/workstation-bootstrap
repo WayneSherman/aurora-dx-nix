@@ -1,0 +1,228 @@
+#!/usr/bin/bash
+
+set -euo pipefail
+umask 077
+
+fail() {
+    printf 'workstation-bootstrap: %s\n' "$*" >&2
+    exit 1
+}
+
+confirm() {
+    local answer
+    read -r -p "$1 [y/N] " answer && [[ $answer == y || $answer == Y || $answer == yes ]]
+}
+
+[[ $EUID == 1000 ]] || fail 'Run as the primary workstation user (UID 1000).'
+[[ -t 0 && -t 1 ]] || fail 'Run from an interactive terminal.'
+[[ $HOME == /* && -d $HOME && -O $HOME && -w $HOME ]] ||
+    fail 'A writable home directory owned by the primary user is required.'
+exec {lock_fd}<"$HOME"
+flock -n "$lock_fd" || fail 'Another workstation bootstrap is running.'
+
+alias_name=github-workstation
+repository=WayneSherman/aurora-dx-nix-workstation
+origin="ssh://git@$alias_name/$repository.git"
+deploy_keys_url="https://github.com/$repository/settings/keys"
+known_hosts=/usr/share/aurora-dx-nix/github-workstation-known-hosts
+brew_prefix=/home/linuxbrew/.linuxbrew
+brew="$brew_prefix/bin/brew"
+mise="$brew_prefix/bin/mise"
+ssh_dir="$HOME/.ssh"
+ssh_config="$ssh_dir/config"
+key="$ssh_dir/id_ed25519_github_workstation"
+config_home=${XDG_CONFIG_HOME:-"$HOME/.config"}
+checkout="$config_home/mise"
+
+for cmd in git ssh ssh-keygen xdg-open; do
+    command -v "$cmd" >/dev/null || fail "Missing prerequisite $cmd."
+done
+branch=${1:-main}
+[[ $branch == main || $branch == test/* ]] ||
+    fail 'Use main or an authorized test/ branch.'
+git check-ref-format "refs/heads/$branch" >/dev/null ||
+    fail 'Invalid workstation configuration branch.'
+[[ -x $brew && -r $known_hosts ]] || fail 'Aurora Homebrew or the GitHub host key file is missing.'
+[[ $config_home == /* ]] || fail 'XDG_CONFIG_HOME must be an absolute path.'
+cd /
+
+# A caller-supplied config path or transport could load a different config or key.
+for setting in MISE_CONFIG_DIR MISE_CONFIG_FILE MISE_GLOBAL_CONFIG_FILE \
+    MISE_GLOBAL_CONFIG_ROOT MISE_SYSTEM_CONFIG_DIR MISE_SYSTEM_CONFIG_FILE \
+    MISE_OVERRIDE_CONFIG_FILENAMES MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES \
+    MISE_DEFAULT_CONFIG_FILENAME MISE_DEFAULT_TOOL_VERSIONS_FILENAME MISE_ENV_FILE \
+    GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_SSH GIT_SSH_COMMAND \
+    GIT_CONFIG GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS; do
+    [[ ! -v $setting ]] || fail "Unset $setting before running this helper."
+done
+
+# Existing configuration is not managed by the initial bootstrap helper.
+# Preserve it, including non-Git configuration, and leave review to the owner.
+adopted=false
+if [[ -e $checkout || -L $checkout ]]; then
+    if [[ ! -d $checkout || -L $checkout || ! -O $checkout || ! -r $checkout || ! -x $checkout ]]; then
+        fail "Review the existing mise configuration at $checkout."
+    fi
+    if [[ -n $(ls -A -- "$checkout") ]]; then
+        adopted=true
+    fi
+fi
+
+if ! $adopted; then
+    # The mise child runs in the checkout and can discover config in its parents.
+    shopt -s nullglob
+    for input in "$HOME"/.miserc*.toml "$HOME"/.tool-versions \
+        "$HOME"/.config/mise*.toml "$config_home"/miserc*.toml \
+        "$config_home"/mise*.toml "$config_home"/.mise*.toml \
+        "$config_home"/.tool-versions "$config_home"/.miserc*.toml \
+        "$HOME"/mise*.toml "$HOME"/.mise*.toml "$HOME"/.mise; do
+        [[ ! -e $input && ! -L $input ]] || fail "Review the existing mise input at $input."
+    done
+    shopt -u nullglob
+fi
+
+[[ $(git ls-remote --get-url "$origin") == "$origin" ]] ||
+    fail 'Git rewrites the workstation repository URL.'
+[[ -z $(git config --get core.sshCommand) ]] || fail 'Git has a custom SSH command.'
+
+mkdir -p -- "$ssh_dir"
+[[ ! -L $ssh_dir && -O $ssh_dir && $(stat -c '%a' -- "$ssh_dir") == 700 ]] ||
+    fail "Review $ssh_dir. It must be a user-owned directory with mode 0700."
+if [[ -e $ssh_config || -L $ssh_config ]]; then
+    [[ -f $ssh_config && ! -L $ssh_config && -O $ssh_config ]] ||
+        fail "Review the existing SSH configuration at $ssh_config."
+fi
+
+check_ssh_config() {
+    awk -v key="$key" -v hosts="$known_hosts" '
+        $0 == "hostname github.com" { host = 1 }
+        $0 == "user git" { user = 1 }
+        $0 == "identitiesonly yes" { only = 1 }
+        $0 == "stricthostkeychecking true" || $0 == "stricthostkeychecking yes" { strict = 1 }
+        $0 == "userknownhostsfile " hosts { pin = 1 }
+        $0 == "globalknownhostsfile none" { no_global = 1 }
+        $0 == "forwardagent no" { no_forward = 1 }
+        $0 == "updatehostkeys false" || $0 == "updatehostkeys no" { no_update = 1 }
+        $1 == "identityfile" {
+            identities++
+            if ($2 == "~/.ssh/id_ed25519_github_workstation" || $2 == key) identity = 1
+        }
+        $1 ~ /^(proxycommand|proxyjump|controlpath|certificatefile|knownhostscommand)$/ &&
+            $2 != "none" { conflict = 1 }
+        $1 == "verifyhostkeydns" && $2 != "false" && $2 != "no" { conflict = 1 }
+        $1 == "hostkeyalias" && $2 != "github.com" { conflict = 1 }
+        END {
+            exit !(host && user && only && strict && pin && no_global &&
+                no_forward && no_update && identity && identities == 1 && !conflict)
+        }
+    '
+}
+
+effective=$(ssh -G "$alias_name") || fail 'Unable to read the effective SSH configuration.'
+if ! check_ssh_config <<<"$effective"; then
+    grep -Fxq "hostname $alias_name" <<<"$effective" ||
+        fail "Review the existing SSH settings for $alias_name."
+    candidate=$(mktemp "$ssh_dir/.workstation-bootstrap.XXXXXX")
+    trap 'rm -f -- "$candidate"' EXIT
+    if [[ -f $ssh_config ]]; then
+        cp --preserve=mode -- "$ssh_config" "$candidate"
+    fi
+    cat >>"$candidate" <<EOF
+
+Host $alias_name
+    HostName github.com
+    User git
+    IdentityFile ~/.ssh/id_ed25519_github_workstation
+    IdentitiesOnly yes
+    PreferredAuthentications publickey
+    ConnectTimeout 10
+    ForwardAgent no
+    StrictHostKeyChecking yes
+    HostKeyAlgorithms ssh-ed25519
+    UserKnownHostsFile $known_hosts
+    GlobalKnownHostsFile none
+    UpdateHostKeys no
+EOF
+    effective=$(ssh -G -F "$candidate" "$alias_name") ||
+        fail 'Unable to validate the proposed SSH configuration.'
+    check_ssh_config <<<"$effective" || fail "Existing SSH settings conflict with $alias_name."
+    mv -- "$candidate" "$ssh_config"
+    trap - EXIT
+fi
+effective=$(ssh -G "$alias_name") || fail 'Unable to read the effective SSH configuration.'
+check_ssh_config <<<"$effective" || fail "Effective SSH configuration conflicts with $alias_name."
+
+[[ ! -L $key && ! -L $key.pub && ! -e $key-cert.pub && ! -L $key-cert.pub ]] ||
+    fail 'Review the existing workstation SSH identity files.'
+host=$(hostname)
+if [[ ! -e $key && ! -e $key.pub ]]; then
+    ssh-keygen -q -t ed25519 -C "$host" -f "$key"
+fi
+[[ -f $key && -O $key && -f $key.pub && -O $key.pub &&
+    $(stat -c '%a' -- "$key") == 600 ]] || fail 'Review the existing workstation SSH key pair.'
+private_fingerprint=$(ssh-keygen -lf /dev/stdin <"$key") ||
+    fail 'Invalid workstation private key.'
+public_fingerprint=$(ssh-keygen -lf "$key.pub") ||
+    fail 'Invalid workstation public key.'
+read -r _ private_hash _ <<<"$private_fingerprint"
+read -r _ public_hash _ <<<"$public_fingerprint"
+[[ $private_hash == "$public_hash" && $public_fingerprint == *' (ED25519)' ]] ||
+    fail 'The existing workstation key files must be a matching Ed25519 pair.'
+
+remote_ref="refs/heads/$branch"
+if probe=$(LC_ALL=C git ls-remote --exit-code "$origin" "$remote_ref" 2>&1); then
+    printf 'Read access confirmed for %s.\n' "$branch"
+else
+    status=$?
+    [[ $status != 2 ]] || fail "Branch $branch does not exist in the workstation repository."
+    if [[ $probe != *'Permission denied (publickey)'* ]]; then
+        printf '%s\n' "$probe" >&2
+        fail 'Workstation repository access failed. Check GitHub host verification and connectivity.'
+    fi
+    printf 'Register this public key as deploy key "%s". Leave Allow write access unchecked.\n' "$host"
+    cat -- "$key.pub"
+    printf '%s\n' "$deploy_keys_url"
+    if ! xdg-open "$deploy_keys_url" >/dev/null 2>&1; then
+        printf 'Open the URL above in your browser.\n'
+    fi
+    confirm 'Has the read-only deploy key been registered?' || fail 'Cancelled before adoption.'
+    if LC_ALL=C git ls-remote --exit-code "$origin" "$remote_ref" >/dev/null; then
+        printf 'Read access confirmed for %s.\n' "$branch"
+    else
+        status=$?
+        [[ $status != 2 ]] || fail "Branch $branch does not exist in the workstation repository."
+        fail 'Could not verify repository access with the registered key.'
+    fi
+fi
+
+found_mise=$(command -v mise || :)
+[[ -z $found_mise || $(realpath -- "$found_mise") == "$(realpath -- "$mise")" ]] ||
+    fail "Resolve the conflicting mise binary at $found_mise."
+if [[ ! -x $mise ]]; then
+    "$brew" install mise
+fi
+if $adopted; then
+    printf 'Existing mise configuration at %s; left unchanged.\n' "$checkout"
+    printf 'Review the repository and local configuration before using native mise commands.\n'
+    printf 'Use mise bootstrap status, mise bootstrap, or mise bootstrap --update as appropriate.\n'
+    exit 0
+fi
+
+help=$("$mise" bootstrap --help) || fail 'The installed Homebrew mise lacks bootstrap support.'
+[[ $help == *--adopt* && $help == *--update* && $help == *status* && $help == *--dry-run* ]] ||
+    fail 'Update mise with Aurora Homebrew before adopting the workstation configuration.'
+last_applied=$("$mise" bootstrap status --last-applied --json) ||
+    fail 'The installed Homebrew mise cannot report completed bootstrap runs.'
+
+printf 'Mise will adopt %s into %s and apply it immediately.\n' "$branch" "$checkout"
+confirm 'Apply this configuration now?' || fail 'Cancelled before adoption.'
+if ! "$mise" bootstrap --adopt "$origin?ref=$branch"; then
+    fail 'Adoption or application failed. Review the output. If the checkout was created, resolve the failure and resume with mise bootstrap.'
+fi
+[[ $(git -C "$checkout" remote get-url origin) == "$origin" &&
+    $(git -C "$checkout" symbolic-ref --quiet --short HEAD) == "$branch" ]] ||
+    fail 'Review the adopted repository origin and branch.'
+result=$("$mise" bootstrap status --last-applied --json)
+[[ $result != null && $result != "$last_applied" ]] ||
+    fail 'The checkout was adopted, but mise did not record a completed apply. Review the output before resuming.'
+printf 'Applied %s at %s with %s.\n' "$branch" "$(git -C "$checkout" rev-parse HEAD)" "$("$mise" --version)"
