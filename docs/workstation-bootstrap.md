@@ -27,17 +27,23 @@ Review local config, edits or Git history reported by the helper and preserve
 them before resolving a conflict. Rerun the helper if setup stopped before
 adoption. If mise created the checkout and application was interrupted, check
 the checkout with the helper, resolve the failure, then resume with native
-mise. Use Homebrew's mise from your regular user shell.
+mise. Use Homebrew's mise from your regular user shell. The image supplies a
+system-wide mise default disabling automatic sudo for built-in operations;
+normal commands do not require an environment-variable prefix. Verify the
+setting with `mise settings get system_packages.sudo`. Keep privileged
+operations separately authorized. Custom tasks must observe the same policy.
 
 | Operation | Command |
 | --- | --- |
 | Check | `mise bootstrap status` |
 | Preview | `mise bootstrap --dry-run` |
-| Apply or resume | `MISE_SYSTEM_PACKAGES_SUDO=false mise bootstrap` |
-| Update and apply | `MISE_SYSTEM_PACKAGES_SUDO=false mise bootstrap --update` |
+| Apply or resume | `mise bootstrap` |
+| Update and apply | `mise bootstrap --update` |
 
 Before applying or updating, confirm the Git origin, current branch, upstream,
-and local state, including ignored overrides. For a review before updating,
+and local state, including ignored configuration overrides and task inputs.
+Unrelated ignored logs and caches are permitted; do not reference unreviewed
+local files from managed configuration or tasks. For a review before updating,
 fetch and inspect the incoming diff with Git. After a successful application,
 record the checkout's `git rev-parse HEAD` and verify the expected result.
 The helper reports an existing checkout without reapplying or updating it.
@@ -47,3 +53,17 @@ a retired or compromised key, move only
 `~/.ssh/id_ed25519_github_workstation` and its `.pub` companion out of the
 active SSH directory, then rerun the helper and register the new public key.
 Each workstation needs its own key.
+
+## GitHub host key maintenance
+
+The image supplies the trusted GitHub Ed25519 host key in
+`system_files/usr/share/aurora-dx-nix/github-workstation-known-hosts` (installed
+at `/usr/share/aurora-dx-nix/github-workstation-known-hosts`). A changed host key
+must stop authentication. Do not disable strict host verification or accept an
+unverified replacement. If GitHub announces a rotation, verify the new key and
+fingerprint against [GitHub's published SSH fingerprints](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints)
+and the official rotation announcement. With owner approval, update the image
+source file, verify the fingerprint with `ssh-keygen -lf`, build and sign the
+candidate, and verify repository access and rejection of an incorrect key in
+the test VM before normal image integration. Deploy the accepted signed image
+through the normal bootc update process. No automatic key rotation is used.
