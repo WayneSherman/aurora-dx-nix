@@ -3,7 +3,7 @@ name: Renovate dependencies
 
 on:
   schedule:
-    - cron: '23 14 * * 1'
+    - cron: '15 12 * * 2'
   workflow_dispatch:
     inputs:
       mode:
@@ -22,12 +22,12 @@ concurrency:
 
 jobs:
   renovate:
-    # Allow manual dry-run and live execution. Scheduling requires separate owner approval.
+    # Run weekly in live mode. Manual dispatch defaults to a full dry-run.
     if: >-
       ${{ github.repository == 'WayneSherman/aurora-dx-nix'
           && github.ref == 'refs/heads/main'
           && ((github.event_name == 'workflow_dispatch' && (inputs.mode == 'dry-run' || inputs.mode == 'live'))
-              || (github.event_name == 'schedule' && false)) }}
+              || github.event_name == 'schedule') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     environment: dependency-maintenance
@@ -72,7 +72,7 @@ jobs:
         env:
           RENOVATE_PLATFORM: github
           RENOVATE_BINARY_SOURCE: install
-          RENOVATE_DRY_RUN: ${{ (github.event_name != 'workflow_dispatch' || inputs.mode != 'live') && 'full' || '' }}
+          RENOVATE_DRY_RUN: ${{ (github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || inputs.mode != 'live')) && 'full' || '' }}
           RENOVATE_REPOSITORIES: '["WayneSherman/aurora-dx-nix"]'
           RENOVATE_REQUIRE_CONFIG: required
           RENOVATE_ONBOARDING: 'false'
