@@ -27,6 +27,19 @@
   },
   "packageRules": [
     {
+      "description": "Keep the Nix fixture on its declared stream. Use lockfile maintenance for commits within the stream.",
+      "matchManagers": [
+        "nix"
+      ],
+      "matchDepNames": [
+        "nixpkgs"
+      ],
+      "matchFileNames": [
+        "tests/nix/flake.nix"
+      ],
+      "allowedVersions": "/^nixos-26[.]05$/"
+    },
+    {
       "matchManagers": [
         "custom.regex"
       ],
