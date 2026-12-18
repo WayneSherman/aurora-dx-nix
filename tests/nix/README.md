@@ -16,9 +16,9 @@ evaluates the committed flake. It has no publication credentials or VM duties.
   systemd, RPM and SELinux tools. Restore the appropriate clean vm snapshot before each disruptive scenario.
 - The fixture uses the Nixpkgs 26.05 channel with its initial lock taken verbatim
   from the [Home Manager release-26.05 lock][lock]. Only the Nixpkgs input is
-  used. Renovate's Nix manager tracks subsequent updates. Require the
-  **Check locked Nix fixture** check on dependency PRs and review the lock diff
-  before merge. If the bot is unavailable, regenerate with
+  used. Keep the fixture pinned; Renovate does not maintain it. Require the
+  **Check locked Nix fixture** check on fixture changes and review the lock diff
+  before merge. When compatibility or Nix integration work warrants a refresh, regenerate with
   `nix flake update nixpkgs` in this directory on an authorized Nix host and
   submit the real result for review. Tests forbid updating or writing the lock.
 - In the authorized build environment, reuse `just check`, `just lint`, the
