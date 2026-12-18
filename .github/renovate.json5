@@ -16,32 +16,15 @@
   },
   "rebaseWhen": "never",
   "nix": {
-    "enabled": true,
-    "managerFilePatterns": [
-      "tests/nix/flake.nix"
-    ]
+    "enabled": false,
+    "lockFileMaintenance": {
+      "enabled": false
+    }
   },
   "lockFileMaintenance": {
-    "enabled": true,
-    "automerge": false,
-    "schedule": [
-      "at any time"
-    ]
+    "enabled": false
   },
   "packageRules": [
-    {
-      "description": "Keep the Nix fixture on its declared stream. Use lockfile maintenance for commits within the stream.",
-      "matchManagers": [
-        "nix"
-      ],
-      "matchDepNames": [
-        "nixpkgs"
-      ],
-      "matchFileNames": [
-        "tests/nix/flake.nix"
-      ],
-      "allowedVersions": "/^nixos-26[.]05$/"
-    },
     {
       "matchManagers": [
         "custom.regex"
@@ -74,10 +57,11 @@
       "separateMultipleMinor": false
     }
   ],
-  // Keep the Nix fixture visible when using config:best-practices.
+  // The pinned Nix integration fixture is maintained manually.
   "ignorePaths": [
     "**/node_modules/**",
     "**/bower_components/**",
+    "tests/nix/**",
     ".github/workflows/build-disk.yml"
   ],
   "separateMajorMinor": false,
