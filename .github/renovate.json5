@@ -72,6 +72,19 @@
     {
       "customType": "regex",
       "managerFilePatterns": [
+        "/^build_files\\/rpm-proprietary-packages\\.sh$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)zoom_version=(?<currentValue>\\d+\\.\\d+\\.\\d+\\.\\d+-\\d+)(?:\\r?\\n|$)"
+      ],
+      "datasourceTemplate": "rpm",
+      "depNameTemplate": "zoom",
+      "registryUrlTemplate": "https://repo.zoom.us/repo/rpm/release/repodata/",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)\\.(?<build>\\d+)-(?<revision>\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
         "/^Justfile$/"
       ],
       "matchStrings": [
