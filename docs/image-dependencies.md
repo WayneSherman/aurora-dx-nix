@@ -9,7 +9,7 @@ Use pull requests targeting `test-image` for image dependency updates. Keep auto
 | Nix test fixture | Renovate detects the input in `tests/nix/flake.nix` and can maintain `tests/nix/flake.lock`. The Renovate preset normally ignores test directories, so the configuration keeps this fixture visible. Review the source ref, locked commit and NAR hash together. Use `nix flake update nixpkgs --flake path:./tests/nix` for a manual lock refresh. The Nix workflow archives and checks the committed fixture with lockfile writes disabled. |
 | Fedora packages | The build selects Fedora repositories and enforces RPM package signatures. See [Host RPMs](rpm-host-packages.md) for repository metadata and vendor downloads. |
 
-The repository-local Renovate workflow proposes updates against `test-image`. Follow the [common maintenance guide](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/operations/renovate-maintenance.md) for owner provisioning, credential handling, dry-run, live operation and scheduling. Manual dispatch and scheduling remain disabled in source pending authorization.
+The repository-local Renovate workflow proposes updates against `test-image`. Follow the [common maintenance guide](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/operations/renovate-maintenance.md) for owner provisioning, credential handling, dry-run, live operation and scheduling. The weekly live run is scheduled for Tuesday at 12:15 UTC (4:15 AM PST or 5:15 AM PDT). Manual dispatch defaults to a full dry-run.
 
 ## Disabled tools
 

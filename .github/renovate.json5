@@ -4,6 +4,9 @@
     "config:best-practices",
     "group:all"
   ],
+  "minimumReleaseAge": "7 days",
+  "minimumReleaseAgeBehaviour": "timestamp-optional",
+  "internalChecksFilter": "strict",
   "baseBranchPatterns": [
     "test-image"
   ],
