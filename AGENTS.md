@@ -17,8 +17,9 @@ Start with [README.md](README.md), `Containerfile`, `build_files/`, `system_file
 ## Branch and commit authorization
 
 - Image repo: use `test-image` for candidate development, builds, and testing. Retain signing and private publication safeguards.
-- Design and workstation repos: use persistent `main-staging` in each repository for changes intended for `main`. Create it from `main` if absent; synchronize it with `main` after owner integration.
-- Commit routine changes directly to authorized branches. Use temporary branches and pull requests when isolation, review, or pre-integration validation adds value. Review and validate changes before committing or merging. Agents may merge within authorized development branches without intermediate owner approval. Remove temporary branches when no longer needed.
+- Design and workstation repos: use temporary `main-staging` branches in accordance with the [branch management policy](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/development/development-policy.md#branch-management-and-authorization).
+- Commit routine changes directly to authorized branches. Use temporary branches and pull requests when isolation, review, or pre-integration validation adds value. Review and validate changes before committing or merging. Agents may merge within authorized development branches without intermediate owner approval, except for Renovate-generated changes. Remove temporary branches when no longer needed.
+- Renovate PRs and their proposed changes are excluded from autonomous merge authorization. Obtain explicit owner authorization before integrating them into `test-image`; only the owner integrates into `main`. Follow the [dependency maintenance policy](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/development/development-policy.md#dependency-maintenance).
 - Only the owner may commit or merge into any of the three repos' `main` branches. Prepare accumulated changes for owner review at the end of a project stage. Respect branch protections and task-specific review stops; do not force-push or delete persistent branches.
 
 ## Pull request comments
