@@ -27,6 +27,7 @@ if [[ "$identity" != "chatgpt $version" ]]; then
     exit 1
 fi
 
+checksum=$(sha256sum "$rpm_file")
 dnf5 --repo=fedora,updates,updates-archive --setopt='*.pkg_gpgcheck=1' \
     --setopt='*.skip_if_unavailable=0' --setopt=localpkg_gpgcheck=0 -y install "$rpm_file"
 dnf5 history info last
@@ -35,7 +36,6 @@ dnf5 history info last
 test -x /usr/bin/chatgpt
 test -f /usr/share/applications/chatgpt.desktop
 
-checksum=$(sha256sum "$rpm_file")
 install -d /usr/share/aurora-dx-nix/build-inputs
 jq -n --arg version "$version" --arg source "$rpm_url" --arg sha256 "${checksum%% *}" --arg key "$fingerprint" \
     '[{name:"chatgpt", version:$version, source:$source, sha256:$sha256, signing_key_fingerprint:$key}]' \
