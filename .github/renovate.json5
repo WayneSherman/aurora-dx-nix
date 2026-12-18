@@ -1,13 +1,16 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:best-practices"
+    "config:best-practices",
+    "group:all"
   ],
   "baseBranchPatterns": [
     "test-image"
   ],
   "automerge": false,
-  "dependencyDashboard": false,
+  "dependencyDashboard": {
+    "enabled": false
+  },
   "rebaseWhen": "never",
   "nix": {
     "enabled": true,
@@ -17,9 +20,22 @@
   },
   "lockFileMaintenance": {
     "enabled": true,
-    "automerge": false
+    "automerge": false,
+    "schedule": [
+      "at any time"
+    ]
   },
   "packageRules": [
+    {
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDepNames": [
+        "quay.io/coreos/chunkah",
+        "docker.io/renovate/renovate"
+      ],
+      "pinDigests": true
+    },
     {
       "matchManagers": [
         "dockerfile"
@@ -29,12 +45,77 @@
       ],
       "allowedVersions": "/^stable$/",
       "pinDigests": true
+    },
+    {
+      "matchPackageNames": [
+        "*"
+      ],
+      "groupName": "all dependencies",
+      "groupSlug": "all",
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "separateMultipleMajor": false,
+      "separateMultipleMinor": false
     }
   ],
-  // Keep tests/nix visible to the Nix manager when using config:best-practices.
+  // Keep the Nix fixture visible when using config:best-practices.
   "ignorePaths": [
     "**/node_modules/**",
     "**/bower_components/**",
     ".github/workflows/build-disk.yml"
+  ],
+  "separateMajorMinor": false,
+  "separateMinorPatch": false,
+  "separateMultipleMajor": false,
+  "separateMultipleMinor": false,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^Justfile$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)[ \\t]+CHUNKAH_IMAGE=\"quay\\.io/coreos/chunkah:(?<currentValue>v\\d+\\.\\d+\\.\\d+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "quay.io/coreos/chunkah"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github\\/workflows\\/renovate\\.yml$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)[ \\t]+BOT_IMAGE: docker\\.io/renovate/renovate:(?<currentValue>\\d+\\.\\d+\\.\\d+)@(?<currentDigest>sha256:[a-f0-9]{64})(?:\\r?\\n|$)"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "docker.io/renovate/renovate"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^build_files\\/rpm-proprietary-packages\\.sh$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)bcompare_version=(?<currentValue>\\d+\\.\\d+\\.\\d+-\\d+)(?:\\r?\\n|$)"
+      ],
+      "datasourceTemplate": "rpm",
+      "depNameTemplate": "bcompare",
+      "registryUrlTemplate": "https://www.scootersoftware.com/repos/rpm/bcompare5/repodata/",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^build_files\\/chatgpt-desktop\\.sh$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)version=(?<currentValue>\\d+\\.\\d+\\.\\d+-\\d+)\\.x86_64(?:\\r?\\n|$)"
+      ],
+      "datasourceTemplate": "rpm",
+      "depNameTemplate": "chatgpt",
+      "registryUrlTemplate": "https://persistent.oaistatic.com/codex-app-prod/linux/rpm/x86_64/repodata/",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)$"
+    }
   ]
 }

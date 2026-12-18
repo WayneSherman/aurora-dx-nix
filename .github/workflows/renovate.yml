@@ -5,6 +5,14 @@ on:
   schedule:
     - cron: '23 14 * * 1'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Renovate execution mode
+        type: choice
+        default: dry-run
+        options:
+          - dry-run
+          - live
 
 permissions: {}
 
@@ -14,8 +22,12 @@ concurrency:
 
 jobs:
   renovate:
-    # Keep disabled until the separately approved activation and live test.
-    if: ${{ false && github.repository == 'WayneSherman/aurora-dx-nix' && github.ref == 'refs/heads/main' }}
+    # Enable manual dry-run, manual live and scheduling separately after owner approval.
+    if: >-
+      ${{ github.repository == 'WayneSherman/aurora-dx-nix'
+          && github.ref == 'refs/heads/main'
+          && ((github.event_name == 'workflow_dispatch' && false && (inputs.mode == 'dry-run' || false))
+              || (github.event_name == 'schedule' && false)) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     environment: dependency-maintenance
@@ -51,7 +63,7 @@ jobs:
           permission-pull-requests: write
           permission-workflows: write
 
-      - name: Propose dependency updates
+      - name: Run Renovate
         uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
         with:
           token: ${{ steps.app-token.outputs.token }}
@@ -59,6 +71,8 @@ jobs:
           mount-docker-socket: 'false'
         env:
           RENOVATE_PLATFORM: github
+          RENOVATE_BINARY_SOURCE: install
+          RENOVATE_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.mode != 'live' && 'full' || '' }}
           RENOVATE_REPOSITORIES: '["WayneSherman/aurora-dx-nix"]'
           RENOVATE_REQUIRE_CONFIG: required
           RENOVATE_ONBOARDING: 'false'
