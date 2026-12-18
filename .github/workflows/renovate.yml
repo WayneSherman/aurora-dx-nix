@@ -22,11 +22,11 @@ concurrency:
 
 jobs:
   renovate:
-    # Allow only manual full dry-runs until the owner authorizes live execution or scheduling.
+    # Allow manual dry-run and live execution. Scheduling requires separate owner approval.
     if: >-
       ${{ github.repository == 'WayneSherman/aurora-dx-nix'
           && github.ref == 'refs/heads/main'
-          && ((github.event_name == 'workflow_dispatch' && inputs.mode == 'dry-run')
+          && ((github.event_name == 'workflow_dispatch' && (inputs.mode == 'dry-run' || inputs.mode == 'live'))
               || (github.event_name == 'schedule' && false)) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
@@ -72,8 +72,7 @@ jobs:
         env:
           RENOVATE_PLATFORM: github
           RENOVATE_BINARY_SOURCE: install
-          RENOVATE_DRY_RUN: full
-          LOG_LEVEL: debug
+          RENOVATE_DRY_RUN: ${{ (github.event_name != 'workflow_dispatch' || inputs.mode != 'live') && 'full' || '' }}
           RENOVATE_REPOSITORIES: '["WayneSherman/aurora-dx-nix"]'
           RENOVATE_REQUIRE_CONFIG: required
           RENOVATE_ONBOARDING: 'false'
