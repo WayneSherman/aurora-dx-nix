@@ -57,12 +57,14 @@ def run(*args, capture=False, check=True):
 
 
 def confirm(message):
+    # Accept only a complete affirmative response; empty or unterminated input cancels.
     notice(f"{message} [y/N]")
     answer = sys.stdin.readline()
     return answer.endswith("\n") and answer.strip().lower() in ("y", "yes")
 
 
 def metadata(path, *, directory=False):
+    # Validate root-owned file or directory metadata without following symlinks.
     try:
         info = path.lstat()
     except FileNotFoundError:
@@ -75,6 +77,7 @@ def metadata(path, *, directory=False):
 
 
 def present(path):
+    # Detect any directory entry, including a dangling symlink.
     try:
         path.lstat()
     except FileNotFoundError:
@@ -83,6 +86,7 @@ def present(path):
 
 
 def atomic_write(path, data, mode=0o600):
+    # Replace a file atomically after writing and syncing a protected temporary file.
     with NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as output:
         candidate = Path(output.name)
         try:
@@ -97,6 +101,7 @@ def atomic_write(path, data, mode=0o600):
 
 
 def discovery_paths(base):
+    # Map each approved image repository to its signature-discovery file.
     return {repo: base / "registries.d" / (repo.rsplit("/", 1)[1] + ".yaml") for repo in REPOS}
 
 
@@ -104,6 +109,7 @@ LEGACY_FILES = (LOCAL_POLICY, LOCAL_KEY, *discovery_paths(CONTAINERS).values())
 
 
 def check_trust():
+    # Inspect legacy local trust as an unprivileged advisory, not an effective-policy check.
     legacy = uncertain = False
     for path in LOCAL_DIRS:
         try:
@@ -134,6 +140,7 @@ def check_trust():
 
 
 def read_timers():
+    # Read and validate the persistent enablement and current activity of known update timers.
     states = {}
     for timer in TIMERS:
         output = run("systemctl", "show", "-p", "LoadState", "-p", "UnitFileState",
@@ -150,6 +157,7 @@ def read_timers():
 
 
 def check_update_services():
+    # Refuse to interrupt an active or otherwise non-inactive update service.
     for service in SERVICES:
         state = run("systemctl", "show", "-p", "ActiveState", "--value", service,
                     capture=True).stdout.strip()
@@ -158,11 +166,13 @@ def check_update_services():
 
 
 def suspended(states):
+    # Derive the disabled/inactive target while retaining missing and masked timer states.
     return {unit: ("disabled", "inactive") if state in NORMAL else state
             for unit, state in states.items()}
 
 
 def set_timers(target):
+    # Apply and verify the requested timer states without changing installed or masked units.
     current = read_timers()
     for timer, state in current.items():
         wanted = target[timer]
@@ -191,6 +201,7 @@ def show_timers(title, states):
 
 
 def recover_timers(original, *, persistent=False):
+    # Attempt to leave updates suspended on failure and report the recovery information.
     try:
         set_timers(suspended(original))
         check_update_services()
@@ -210,6 +221,7 @@ def recover_timers(original, *, persistent=False):
 
 
 def read_update_record():
+    # Load the persistent timer restoration record and validate its metadata and contents.
     metadata(UPDATE_RECORD.parent, directory=True)
     info = metadata(UPDATE_RECORD)
     if info is None:
@@ -225,6 +237,7 @@ def read_update_record():
 
 
 def manage_updates(*, disable):
+    # Persistently suspend or restore the original timer states across invocations.
     original = read_update_record()
     if original is None and not disable:
         print("No saved automatic update settings to restore.")
@@ -254,6 +267,7 @@ def manage_updates(*, disable):
 
 @contextmanager
 def pause_updates():
+    # Suspend updates for an operation, restoring on success and leaving them paused on failure.
     check_update_services()
     original = read_timers()
     if (saved := read_update_record()) is not None and original != suspended(saved):
@@ -270,6 +284,7 @@ def pause_updates():
 
 
 def validate_root_settings():
+    # Require the supported rootful trust context, safe local directories and enforcing SELinux.
     overrides = ("XDG_CONFIG_HOME", "CONTAINERS_POLICY_JSON", "CONTAINERS_POLICY",
                  "CONTAINERS_REGISTRIES_CONF", "CONTAINERS_REGISTRIES_CONF_DIR",
                  "REGISTRY_AUTH_FILE", "CONTAINER_HOST", "CONTAINER_CONNECTION")
@@ -286,15 +301,18 @@ def validate_root_settings():
 
 
 def verify_key(data):
+    # Verify the public key against the approved project checksum.
     if hashlib.sha256(data).hexdigest() != KEY_SHA256:
         raise Error("Public key does not match the approved SHA-256.")
 
 
 def scoped(scope, repo):
+    # Recognize exact repository scopes and more-specific tag, digest or subpath scopes.
     return scope == repo or scope.startswith((repo + ":", repo + "@", repo + "/"))
 
 
 def docker_policy(policy):
+    # Validate the inherited Aurora policy defaults and return the Docker scope mapping.
     docker = policy["transports"]["docker"]
     if (not isinstance(docker, dict) or policy.get("default") != [{"type": "reject"}]
             or docker.get("") != [{"type": "insecureAcceptAnything"}]):
@@ -303,11 +321,13 @@ def docker_policy(policy):
 
 
 def project_rule(key):
+    # Construct the required repository-matching Sigstore signature policy.
     return [{"type": "sigstoreSigned", "keyPath": str(key),
              "signedIdentity": {"type": "matchRepository"}}]
 
 
 def verify_project_rules(docker, key, *, allow_missing=False):
+    # Require the approved project rules and reject more-specific conflicting scopes.
     for repo in REPOS:
         if any(scope != repo and scoped(scope, repo) for scope in docker):
             raise Error(f"Conflicting scoped signature policy for {repo}")
@@ -316,6 +336,7 @@ def verify_project_rules(docker, key, *, allow_missing=False):
 
 
 def verify_discovery_file(path, repo):
+    # Validate the expected single-scope signature discovery mapping.
     # Project files are single-scope block mappings. Allow ordinary formatting
     # differences after the native loader has also validated the YAML.
     text = path.read_text()
@@ -330,6 +351,7 @@ def verify_discovery_file(path, repo):
 
 
 def native_probe(work, *, policy=None, prefix=()):
+    # Exercise native policy and discovery loading with a deliberately blocked registry.
     config = work / "registries.conf"
     config.write_text(f'[[registry]]\nlocation = "{BLOCKED}"\nblocked = true\n')
     option = ("--policy", policy) if policy else ()
@@ -352,6 +374,7 @@ def native_probe(work, *, policy=None, prefix=()):
 
 
 def verify_discovery(messages, expected, *, allow_missing=False):
+    # Confirm the native loader selected the required files and reject possible conflicting scopes.
     loaded = set()
     dirs = set()
     for line in messages:
@@ -386,6 +409,7 @@ def verify_discovery(messages, expected, *, allow_missing=False):
 
 
 def validate_trust_files(base, key):
+    # Verify trust file metadata, SELinux labels, public key and project policy rules.
     policy = base / "policy.json"
     paths = (policy, key, *discovery_paths(base).values())
     for path in paths:
@@ -401,12 +425,14 @@ def validate_trust_files(base, key):
 
 
 def backup_file(source, target):
+    # Preserve file attributes and verify the copied bytes before modifying originals.
     run("cp", "-a", "--", source, target)
     if target.read_bytes() != source.read_bytes():
         raise Error(f"Backup verification failed for {source}")
 
 
 def install_trust(public_key, work):
+    # Prepare or validate local trust on stock systems, installing the validated policy last.
     if any(present(path) for path in (VENDOR_KEY, *discovery_paths(VENDOR).values())):
         raise Error("Built-in signature verification configuration is present. Use image-managed trust.")
     for path in (*LEGACY_FILES, POLICY_BACKUP):
@@ -462,6 +488,7 @@ def install_trust(public_key, work):
 
 
 def deployment_state():
+    # Capture the approved booted and configured image references and require no pending deployment.
     status = json.loads(run("bootc", "status", "--json", capture=True).stdout)
     configured, state = status["spec"]["image"], status["status"]
     booted = state["booted"]["image"]
@@ -477,6 +504,7 @@ def deployment_state():
 
 
 def isolated_view(work, paths):
+    # Create a private mount view hiding only the local trust files proposed for removal.
     mounts = []
     for directory in (CONTAINERS, LOCAL_KEY.parent):
         if directory.is_dir():
@@ -492,6 +520,7 @@ def isolated_view(work, paths):
 
 
 def migrate_to_image_trust(work):
+    # Validate prospective image-managed trust, obtain consent and back up overrides before removal.
     if present(FACTORY_POLICY):
         raise Error(f"Review the factory policy at {FACTORY_POLICY} first.")
     initial = deployment_state()
@@ -551,9 +580,11 @@ def migrate_to_image_trust(work):
 
 
 def private_access(image):
+    # Check access with bootc's auth-file search order and offer interactive Podman login if needed.
     auth = next((path for path in AUTH_FILES if present(path)), None)
 
     def authorized(authfile):
+        # Distinguish rejected registry authorization from other manifest inspection failures.
         option = ("--authfile", authfile) if authfile else ("--no-creds",)
         result = run("skopeo", "--command-timeout", "30s", "inspect", "--raw",
                      "--tls-verify=true", *option, f"docker://{image}", capture=True, check=False)
@@ -593,6 +624,7 @@ def private_access(image):
 
 
 def switch(image, work):
+    # Validate effective project trust and stage the selected signed image using bootc.
     base, key = (CONTAINERS, LOCAL_KEY) if metadata(LOCAL_POLICY) else (VENDOR, VENDOR_KEY)
     validate_trust_files(base, key)
     verify_discovery(native_probe(work), discovery_paths(base))
@@ -603,11 +635,13 @@ def switch(image, work):
 
 
 def interrupted(signum, _frame):
+    # Raise an exit on handled signals so surrounding recovery and cleanup can run.
     notice(f"Interrupted by {signal.Signals(signum).name}.")
     raise SystemExit(128 + signum)
 
 
 def main():
+    # Parse commands, serialize privileged operations and dispatch with shared safety checks.
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     install = commands.add_parser("install-trust", help="Install the approved local image trust configuration")
