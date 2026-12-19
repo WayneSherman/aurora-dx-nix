@@ -15,6 +15,41 @@ digests with a bootc signature policy and obtain approval before deploying
 candidate images or enabling operational updates. Secure Boot has its own
 verification path.
 
+## Bootstrap initial image trust
+
+On stock Aurora or Aurora-DX, install the project's signature verification
+configuration before switching to a project image. Skip this step if the
+installed OS image already supplies the project's trust configuration.
+Run during a maintenance window with SELinux enforcing and no update running.
+
+Review and approve the pinned source revision before running the following
+commands. Both downloads are checked against their recorded SHA-256 hashes
+before the helper runs with administrative privileges.
+
+```bash
+(
+  set -e
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  cd "$work"
+  base=https://raw.githubusercontent.com/WayneSherman/aurora-dx-nix/b8b0e39ff908c0a2326fde6140c61b2a06554e47
+  helper=bootstrap-aurora-dx-nix-image.py
+  curl -fsSL "$base/system_files/usr/libexec/aurora-dx-nix/$helper" -o "$helper"
+  curl -fsSL "$base/cosign.pub" -o cosign.pub
+  sha256sum -c <<'EOF'
+f98467d00a1d5f5e03a3a0286e6217078c02806e71381259f8e7a76994939a0a  bootstrap-aurora-dx-nix-image.py
+82821fabf0ae6b3e21ede45e0bdf5ebd80c60d666c0fb0bb41a5f990efc329ed  cosign.pub
+EOF
+  sudo -H /usr/bin/python3 -I "$helper" install-trust "$PWD/cosign.pub"
+)
+```
+
+This installs signature verification for both project image repositories; it
+does not switch images. The temporary downloads are removed when the command
+finishes. Update the pinned revision and recorded hashes together when adopting
+a newer reviewed helper.
+
+## Image bootstrap helper
 The image includes `bootstrap-aurora-dx-nix-image.py` under
 `/usr/libexec/aurora-dx-nix/`. Run it with `--help` for image trust, switching,
 and automatic OS update commands. `ujust migrate-image-trust` starts the
