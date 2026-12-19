@@ -65,7 +65,7 @@ or trust configuration changes.
 | `disable-updates` | Save existing automatic OS update timer settings and disable and stop the timers. |
 | `restore-updates` | Restore exactly the settings saved by `disable-updates`. |
 | `migrate-to-image-trust` | Validate image-provided signature verification and offer to remove redundant local files. |
-| `check-trust` | Check for possible local project signature verification overrides without modifying the system. |
+| `check-trust` | Report local and image-managed trust, effective policy validation and whether migration is indicated. |
 
 ### Install initial trust
 
@@ -200,15 +200,29 @@ fails. Private registry credentials are not modified.
 If no local trust files remain, the command validates the image-provided
 configuration without prompting. Retain the reported backup for recovery.
 
-### Check for local trust overrides
+### Check image trust status
 
 ```bash
 /usr/bin/python3 -I "$helper" check-trust
 ```
 
-This read-only advisory is useful before running workstation configuration.
-It looks for local project trust files or references in the local container
-signature policy.
+The command always reports local trust, image-managed trust, effective signature
+verification, and whether migration is indicated. Presence is advisory, not
+proof that all required files are valid. An incomplete inspection is reported
+as unknown. Migration is indicated when both local and image-managed project
+trust are detected; local trust alone is expected before the initial switch.
+
+For effective rootful policy and native offline discovery validation, run:
+
+```bash
+sudo -H /usr/bin/python3 -I "$helper" check-trust
+```
+
+Without sudo, effective signature verification is reported as not verified.
+Validation uses temporary scratch files only; it does not change trust, timers,
+credentials or deployments. It does not verify a remote image signature or
+bootc deployment mode; check `bootc status` separately. Do not run concurrently
+with trust or deployment changes.
 
 | Exit status | Meaning |
 | --- | --- |
@@ -216,8 +230,10 @@ signature policy.
 | 1 | Potential local project trust override detected. |
 | 2 | Local configuration could not be fully inspected. |
 
-This is not a test of effective signature enforcement. The workstation
-bootstrap uses this advisory but does not automatically migrate trust.
+Exit statuses retain their legacy-local-trust meaning, even when rootful
+validation reports invalid or not verified. The workstation bootstrap uses
+`check-trust --quiet` to retain its original advisory behavior; it does not
+automatically migrate trust.
 
 ## Initial stock-to-project sequence
 
