@@ -57,14 +57,14 @@ def run(*args, capture=False, check=True):
 
 
 def confirm(message):
-    # Accept only a complete affirmative response; empty or unterminated input cancels.
+    # Accept only y or yes followed by Enter; empty input or EOF cancels.
     notice(f"{message} [y/N]")
     answer = sys.stdin.readline()
     return answer.endswith("\n") and answer.strip().lower() in ("y", "yes")
 
 
 def metadata(path, *, directory=False):
-    # Validate root-owned file or directory metadata without following symlinks.
+    # Check file type, root user ownership, permissions and links; reject unsafe entries.
     try:
         info = path.lstat()
     except FileNotFoundError:
@@ -77,7 +77,7 @@ def metadata(path, *, directory=False):
 
 
 def present(path):
-    # Detect any directory entry, including a dangling symlink.
+    # Check whether a path exists, including a symbolic link whose target is missing.
     try:
         path.lstat()
     except FileNotFoundError:
@@ -86,7 +86,7 @@ def present(path):
 
 
 def atomic_write(path, data, mode=0o600):
-    # Replace a file atomically after writing and syncing a protected temporary file.
+    # Write and sync a temporary file with the required ownership and permissions before replacing the original.
     with NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as output:
         candidate = Path(output.name)
         try:
@@ -101,7 +101,7 @@ def atomic_write(path, data, mode=0o600):
 
 
 def discovery_paths(base):
-    # Map each approved image repository to its signature-discovery file.
+    # Return the registries.d YAML file path for each project image repository.
     return {repo: base / "registries.d" / (repo.rsplit("/", 1)[1] + ".yaml") for repo in REPOS}
 
 
@@ -109,7 +109,8 @@ LEGACY_FILES = (LOCAL_POLICY, LOCAL_KEY, *discovery_paths(CONTAINERS).values())
 
 
 def check_trust():
-    # Inspect legacy local trust as an unprivileged advisory, not an effective-policy check.
+    # Look for locally installed image-signature verification files without requiring sudo.
+    # This reports possible overrides of the image's settings; it does not verify signature enforcement.
     legacy = uncertain = False
     for path in LOCAL_DIRS:
         try:
@@ -140,7 +141,7 @@ def check_trust():
 
 
 def read_timers():
-    # Read and validate the persistent enablement and current activity of known update timers.
+    # Read whether each systemd OS update timer is enabled at boot and currently active.
     states = {}
     for timer in TIMERS:
         output = run("systemctl", "show", "-p", "LoadState", "-p", "UnitFileState",
@@ -157,7 +158,7 @@ def read_timers():
 
 
 def check_update_services():
-    # Refuse to interrupt an active or otherwise non-inactive update service.
+    # Require all systemd OS update services to be inactive before proceeding.
     for service in SERVICES:
         state = run("systemctl", "show", "-p", "ActiveState", "--value", service,
                     capture=True).stdout.strip()
@@ -166,13 +167,14 @@ def check_update_services():
 
 
 def suspended(states):
-    # Derive the disabled/inactive target while retaining missing and masked timer states.
+    # Calculate the settings needed to disable and stop OS update timers without changing missing or masked timers.
     return {unit: ("disabled", "inactive") if state in NORMAL else state
             for unit, state in states.items()}
 
 
 def set_timers(target):
-    # Apply and verify the requested timer states without changing installed or masked units.
+    # Set and verify the enabled and active states of the systemd OS update timers.
+    # Leave missing or masked timer units unchanged.
     current = read_timers()
     for timer, state in current.items():
         wanted = target[timer]
@@ -201,7 +203,7 @@ def show_timers(title, states):
 
 
 def recover_timers(original, *, persistent=False):
-    # Attempt to leave updates suspended on failure and report the recovery information.
+    # After a failure, try to disable and stop automatic OS update timers and report how to restore them.
     try:
         set_timers(suspended(original))
         check_update_services()
@@ -221,7 +223,8 @@ def recover_timers(original, *, persistent=False):
 
 
 def read_update_record():
-    # Load the persistent timer restoration record and validate its metadata and contents.
+    # Read saved OS update timer settings from /var/lib/aurora-dx-nix/automatic-updates.json.
+    # Validate the file's ownership, permissions and contents before using them for restoration.
     metadata(UPDATE_RECORD.parent, directory=True)
     info = metadata(UPDATE_RECORD)
     if info is None:
@@ -237,7 +240,8 @@ def read_update_record():
 
 
 def manage_updates(*, disable):
-    # Persistently suspend or restore the original timer states across invocations.
+    # Disable automatic OS updates and save the original timer settings across reboots,
+    # or restore those settings and remove the saved file.
     original = read_update_record()
     if original is None and not disable:
         print("No saved automatic update settings to restore.")
@@ -267,7 +271,8 @@ def manage_updates(*, disable):
 
 @contextmanager
 def pause_updates():
-    # Suspend updates for an operation, restoring on success and leaving them paused on failure.
+    # Temporarily stop and disable automatic OS update timers during a trust or image-switch operation.
+    # Restore the previous settings on success; attempt to keep updates disabled on failure.
     check_update_services()
     original = read_timers()
     if (saved := read_update_record()) is not None and original != suspended(saved):
@@ -284,7 +289,8 @@ def pause_updates():
 
 
 def validate_root_settings():
-    # Require the supported rootful trust context, safe local directories and enforcing SELinux.
+    # Require HOME to point to the root user's normal home directory and reject container configuration overrides.
+    # Check local configuration directory ownership and permissions, and require SELinux enforcing.
     overrides = ("XDG_CONFIG_HOME", "CONTAINERS_POLICY_JSON", "CONTAINERS_POLICY",
                  "CONTAINERS_REGISTRIES_CONF", "CONTAINERS_REGISTRIES_CONF_DIR",
                  "REGISTRY_AUTH_FILE", "CONTAINER_HOST", "CONTAINER_CONNECTION")
@@ -301,18 +307,18 @@ def validate_root_settings():
 
 
 def verify_key(data):
-    # Verify the public key against the approved project checksum.
+    # Check the image-signing public key against the approved SHA-256 checksum.
     if hashlib.sha256(data).hexdigest() != KEY_SHA256:
         raise Error("Public key does not match the approved SHA-256.")
 
 
 def scoped(scope, repo):
-    # Recognize exact repository scopes and more-specific tag, digest or subpath scopes.
+    # Check whether a container configuration rule applies to the repository or a specific tag, digest or subpath.
     return scope == repo or scope.startswith((repo + ":", repo + "@", repo + "/"))
 
 
 def docker_policy(policy):
-    # Validate the inherited Aurora policy defaults and return the Docker scope mapping.
+    # Check Aurora's default container signature rules and return the rules for Docker-format registries.
     docker = policy["transports"]["docker"]
     if (not isinstance(docker, dict) or policy.get("default") != [{"type": "reject"}]
             or docker.get("") != [{"type": "insecureAcceptAnything"}]):
@@ -321,13 +327,13 @@ def docker_policy(policy):
 
 
 def project_rule(key):
-    # Construct the required repository-matching Sigstore signature policy.
+    # Create a rule requiring a Sigstore signature from the approved key and a matching image repository.
     return [{"type": "sigstoreSigned", "keyPath": str(key),
              "signedIdentity": {"type": "matchRepository"}}]
 
 
 def verify_project_rules(docker, key, *, allow_missing=False):
-    # Require the approved project rules and reject more-specific conflicting scopes.
+    # Check signature rules for both project image repositories and reject conflicting tag, digest or subpath rules.
     for repo in REPOS:
         if any(scope != repo and scoped(scope, repo) for scope in docker):
             raise Error(f"Conflicting scoped signature policy for {repo}")
@@ -336,9 +342,8 @@ def verify_project_rules(docker, key, *, allow_missing=False):
 
 
 def verify_discovery_file(path, repo):
-    # Validate the expected single-scope signature discovery mapping.
-    # Project files are single-scope block mappings. Allow ordinary formatting
-    # differences after the native loader has also validated the YAML.
+    # Check that this YAML file enables Sigstore attachments for exactly the expected image repository.
+    # Accept ordinary YAML formatting differences after Skopeo has validated the configuration.
     text = path.read_text()
     lines = [line.split("#", 1)[0].rstrip() for line in text.splitlines()]
     document = "\n".join(line for line in lines if line.strip())
@@ -351,7 +356,8 @@ def verify_discovery_file(path, repo):
 
 
 def native_probe(work, *, policy=None, prefix=()):
-    # Exercise native policy and discovery loading with a deliberately blocked registry.
+    # Use Skopeo to check that the container signature policy and registries.d configuration can be loaded.
+    # Block the test registry so the check does not contact the network.
     config = work / "registries.conf"
     config.write_text(f'[[registry]]\nlocation = "{BLOCKED}"\nblocked = true\n')
     option = ("--policy", policy) if policy else ()
@@ -374,7 +380,7 @@ def native_probe(work, *, policy=None, prefix=()):
 
 
 def verify_discovery(messages, expected, *, allow_missing=False):
-    # Confirm the native loader selected the required files and reject possible conflicting scopes.
+    # Use Skopeo diagnostics to identify the signature-discovery files it loaded and check for conflicting repository rules.
     loaded = set()
     dirs = set()
     for line in messages:
@@ -385,7 +391,7 @@ def verify_discovery(messages, expected, *, allow_missing=False):
         if marker:
             dirs.add(Path(json.loads(path) if path.startswith('"') else path))
     if not loaded:
-        # Older native loaders report the selected directory instead of filenames.
+        # Older Skopeo versions report the registries.d directory instead of individual YAML files.
         if len(dirs) != 1 or not dirs <= {base / "registries.d" for base in (CONTAINERS, VENDOR)}:
             raise Error("Cannot identify native registry signature discovery configuration.")
         loaded = set(next(iter(dirs)).glob("*.yaml"))
@@ -397,9 +403,9 @@ def verify_discovery(messages, expected, *, allow_missing=False):
         if path in loaded:
             verify_discovery_file(path, repo)
 
-    # The native probe rejects malformed YAML and duplicate scopes. Refuse
-    # project scopes in other loaded files, including tag/digest overrides.
-    # Escapes and explicit YAML tags can hide a scope from a literal search.
+    # Skopeo rejects malformed YAML and duplicate repository entries. Also reject project repository
+    # entries in other loaded files, including tag or digest overrides, and YAML encodings
+    # that could conceal such entries from a text search.
     scopes = "|".join(map(re.escape, REPOS))
     for path in sorted(loaded - required):
         content = "\n".join(line for line in path.read_text().splitlines()
@@ -409,7 +415,8 @@ def verify_discovery(messages, expected, *, allow_missing=False):
 
 
 def validate_trust_files(base, key):
-    # Verify trust file metadata, SELinux labels, public key and project policy rules.
+    # Check image-signature verification files for safe permissions, correct SELinux labels,
+    # the approved public key and the required repository signature rules.
     policy = base / "policy.json"
     paths = (policy, key, *discovery_paths(base).values())
     for path in paths:
@@ -425,14 +432,15 @@ def validate_trust_files(base, key):
 
 
 def backup_file(source, target):
-    # Preserve file attributes and verify the copied bytes before modifying originals.
+    # Copy a file with its attributes intact and verify that the backup matches the original contents.
     run("cp", "-a", "--", source, target)
     if target.read_bytes() != source.read_bytes():
         raise Error(f"Backup verification failed for {source}")
 
 
 def install_trust(public_key, work):
-    # Prepare or validate local trust on stock systems, installing the validated policy last.
+    # Install or validate local image-signature verification on Aurora systems without image-provided trust.
+    # Install the signature policy only after validating the public key and signature-discovery files.
     if any(present(path) for path in (VENDOR_KEY, *discovery_paths(VENDOR).values())):
         raise Error("Built-in signature verification configuration is present. Use image-managed trust.")
     for path in (*LEGACY_FILES, POLICY_BACKUP):
@@ -474,7 +482,7 @@ def install_trust(public_key, work):
         run("restorecon", path)
     verify_discovery(native_probe(work, policy=candidate), expected)
 
-    # Install the validated policy last and keep the first administrator backup.
+    # Install the checked signature policy last and retain the first backup of the administrator's local policy.
     if json.loads(source.read_text()) != original or not present(LOCAL_POLICY):
         if present(LOCAL_POLICY) and not present(POLICY_BACKUP):
             backup_file(LOCAL_POLICY, POLICY_BACKUP)
@@ -488,7 +496,8 @@ def install_trust(public_key, work):
 
 
 def deployment_state():
-    # Capture the approved booted and configured image references and require no pending deployment.
+    # Read the running and configured OS image references from bootc status.
+    # Require project images with signature enforcement and no staged deployment or queued rollback.
     status = json.loads(run("bootc", "status", "--json", capture=True).stdout)
     configured, state = status["spec"]["image"], status["status"]
     booted = state["booted"]["image"]
@@ -504,7 +513,8 @@ def deployment_state():
 
 
 def isolated_view(work, paths):
-    # Create a private mount view hiding only the local trust files proposed for removal.
+    # Use copied configuration directories in a private mount namespace to simulate removing local trust files.
+    # This leaves the actual files untouched while validating the image-provided settings.
     mounts = []
     for directory in (CONTAINERS, LOCAL_KEY.parent):
         if directory.is_dir():
@@ -520,7 +530,8 @@ def isolated_view(work, paths):
 
 
 def migrate_to_image_trust(work):
-    # Validate prospective image-managed trust, obtain consent and back up overrides before removal.
+    # Validate the image-provided signature verification settings before asking permission to remove local overrides.
+    # Back up local files before removal and attempt to restore them if migration fails.
     if present(FACTORY_POLICY):
         raise Error(f"Review the factory policy at {FACTORY_POLICY} first.")
     initial = deployment_state()
@@ -580,17 +591,18 @@ def migrate_to_image_trust(work):
 
 
 def private_access(image):
-    # Check access with bootc's auth-file search order and offer interactive Podman login if needed.
+    # Check private GHCR image access using bootc's credential-file search order.
+    # If authorization is missing, offer Podman login and save credentials to /etc/ostree/auth.json.
     auth = next((path for path in AUTH_FILES if present(path)), None)
 
     def authorized(authfile):
-        # Distinguish rejected registry authorization from other manifest inspection failures.
+        # Check whether Skopeo can read the private image manifest; distinguish authorization failures from other errors.
         option = ("--authfile", authfile) if authfile else ("--no-creds",)
         result = run("skopeo", "--command-timeout", "30s", "inspect", "--raw",
                      "--tls-verify=true", *option, f"docker://{image}", capture=True, check=False)
         if result.returncode == 0:
             return True
-        # Do not surface native diagnostics that might include credential data.
+        # Do not print Skopeo error output because it might contain credentials.
         if re.search(r"\b(?:unauthorized|authentication required|insufficient[_ ]scope|"
                      r"denied:|requested access to the resource is denied|"
                      r"status(?: code)?[: ]+40[13]\b)", result.stderr, re.I):
@@ -624,7 +636,8 @@ def private_access(image):
 
 
 def switch(image, work):
-    # Validate effective project trust and stage the selected signed image using bootc.
+    # Validate the active image-signature verification configuration, check private registry access if needed,
+    # and use bootc to stage the selected OS image with signature enforcement.
     base, key = (CONTAINERS, LOCAL_KEY) if metadata(LOCAL_POLICY) else (VENDOR, VENDOR_KEY)
     validate_trust_files(base, key)
     verify_discovery(native_probe(work), discovery_paths(base))
@@ -635,13 +648,13 @@ def switch(image, work):
 
 
 def interrupted(signum, _frame):
-    # Raise an exit on handled signals so surrounding recovery and cleanup can run.
+    # Exit on SIGHUP, SIGINT or SIGTERM so pending recovery and cleanup can run.
     notice(f"Interrupted by {signal.Signals(signum).name}.")
     raise SystemExit(128 + signum)
 
 
 def main():
-    # Parse commands, serialize privileged operations and dispatch with shared safety checks.
+    # Parse subcommands, require administrative privileges where needed, and prevent concurrent bootstrap changes.
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     install = commands.add_parser("install-trust", help="Install the approved local image trust configuration")
@@ -666,7 +679,7 @@ def main():
         os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", LC_ALL="C")
         for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, interrupted)
-        # Share the existing trust lock with older helper invocations.
+        # Use the existing lock file to prevent simultaneous changes by this helper and older versions.
         lock_path = Path("/run/aurora-dx-nix-image-trust.lock")
         with os.fdopen(os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+") as lock:
             try:
