@@ -6,9 +6,6 @@ umask 077
 
 fail() { printf 'OS image signature verification: %s\n' "$*" >&2; exit 1; }
 
-[[ $EUID -eq 0 && $# -eq 1 ]] ||
-    fail 'Usage: run as root with PUBLIC_KEY or --migrate'
-
 public=ghcr.io/waynesherman/aurora-dx-nix
 private=ghcr.io/waynesherman/aurora-dx-nix-test
 vendor=/usr/share/containers/policy.json
@@ -18,7 +15,60 @@ key=/etc/pki/containers/aurora-dx-nix.pub
 discovery=/etc/containers/registries.d
 checksum=82821fabf0ae6b3e21ede45e0bdf5ebd80c60d666c0fb0bb41a5f990efc329ed
 
-# Both modes use the standard rootful search paths.
+# Advisory only: inspect known project-specific local overrides without sudo,
+# writes, or environment-dependent configuration changes.
+check_legacy_image_trust() {
+    local config_root=$1 path status
+    local local_policy="$config_root/${policy#/etc/}"
+    local local_key="$config_root/${key#/etc/}"
+    local local_discovery="$config_root/${discovery#/etc/}"
+    local legacy=false uncertain=false
+
+    for path in "$config_root" "${local_policy%/*}" "$local_discovery" \
+        "${local_key%/*/*}" "${local_key%/*}"; do
+        if [[ -e $path || -L $path ]] && [[ ! -d $path || ! -x $path ]]; then
+            uncertain=true
+        fi
+    done
+    for path in "$local_key" "$local_discovery/${public##*/}.yaml" "$local_discovery/${private##*/}.yaml"; do
+        if [[ -e $path || -L $path ]]; then
+            legacy=true
+        fi
+    done
+    if [[ -e $local_policy || -L $local_policy ]]; then
+        if [[ -f $local_policy && ! -L $local_policy && -r $local_policy ]]; then
+            if grep -Fq -e "$public" -e "$private" -e "$key" -- "$local_policy"; then
+                legacy=true
+            else
+                status=$?
+                [[ $status == 1 ]] || uncertain=true
+            fi
+        else
+            uncertain=true
+        fi
+    fi
+
+    if $legacy; then
+        printf 'NOTICE: Potential legacy project OS image trust configuration detected.\n' >&2
+    fi
+    if $uncertain; then
+        printf 'NOTICE: The local OS image trust configuration could not be fully inspected.\n' >&2
+        return 2
+    fi
+    if $legacy; then
+        return 1
+    fi
+    return 0
+}
+
+if [[ $# -eq 1 && $1 == --check ]]; then
+    check_legacy_image_trust /etc
+    exit 0
+fi
+[[ $EUID -eq 0 && $# -eq 1 ]] ||
+    fail 'Usage: --check, or run as root with PUBLIC_KEY or --migrate'
+
+# Both privileged modes use the standard rootful search paths.
 root_home=$(getent passwd root | cut -d: -f6)
 [[ $root_home == /* && ${HOME:-} == "$root_home" && -z ${XDG_CONFIG_HOME:-} &&
    -z ${CONTAINERS_POLICY_JSON:-} && -z ${CONTAINERS_POLICY:-} &&
@@ -352,112 +402,259 @@ migrate() {
     [[ -z $migration_backup ]] || printf 'Original overrides retained at %s\n' "$migration_backup"
 }
 
+prepare_local() {
+
+    # Incomplete built-in configuration also requires review before local installation.
+    for path in /usr/lib/pki/containers/aurora-dx-nix.pub /usr/share/containers/registries.d/aurora-dx-nix{,-test}.yaml; do
+        [[ ! -e $path && ! -L $path ]] || fail "Built-in signature verification configuration is present at $path"
+    done
+    check_local_directories
+    [[ $(getenforce) == Enforcing ]] || fail 'SELinux must be enforcing'
+    for path in "$key" "$policy" "$backup" "$discovery/aurora-dx-nix"{,-test}.yaml; do
+        check_local_metadata "$path" file
+    done
+
+    # The native rootful loader prefers /etc over /usr/share. Do not use
+    # /usr/etc as a fallback: it is OSTree's factory configuration snapshot.
+    if [[ -f $policy ]]; then
+        source_policy=$policy
+    elif [[ -f $vendor ]]; then
+        source_policy=$vendor
+    else
+        fail 'No supported container signature verification policy found'
+    fi
+
+    # Check image-provided defaults separately from the active policy. The latter
+    # may already contain the exact local project rules on repeated preparation.
+    for path in "$vendor" /usr/etc/containers/policy.json; do
+        [[ -e $path || -L $path ]] || continue
+        check_local_metadata "$path" file
+        jq -e --arg public "$public" --arg private "$private" '
+            def project_scope($repo): . == $repo or startswith($repo + ":") or startswith($repo + "@") or startswith($repo + "/");
+            .transports.docker | type == "object" and
+                (any(keys[]; project_scope($public) or project_scope($private)) | not)
+        ' "$path" >/dev/null || fail "Review the OS image signature verification configuration at $path first; use the built-in configuration when present"
+    done
+
+    work=$(mktemp -d -- /etc/containers/.project-image-trust.XXXXXXXX)
+    trap 'rm -rf -- "$work"' EXIT
+    install -m 0644 -- "$1" "$work/key"
+    printf '%s  %s\n' "$checksum" "$work/key" | sha256sum --check --status ||
+        fail 'Public key does not match the approved SHA-256'
+    [[ ! -e $key ]] || cmp -s -- "$work/key" "$key" || fail "Conflicting public key at $key"
+
+    printf '[[registry]]\nlocation = "%s"\nblocked = true\n' "$probe_registry" > "$work/registries.conf"
+
+    validate ''
+
+    # Preserve the inherited rules and reject conflicting project requirements.
+    jq -e --arg public "$public" --arg private "$private" --arg key "$key" '
+        def required: [{type:"sigstoreSigned",keyPath:$key,signedIdentity:{type:"matchRepository"}}];
+        def conflict($repo): if .key == $repo then .value != required
+            else .key | startswith($repo + ":") or startswith($repo + "@") or startswith($repo + "/")
+            end;
+        if .default != [{type:"reject"}] or .transports.docker[""] != [{type:"insecureAcceptAnything"}]
+            then error("Expected Aurora global reject and Docker fallback")
+        elif any(.transports.docker | to_entries[]; conflict($public) or conflict($private))
+            then error("Conflicting project policy scope")
+        else .transports.docker[$public] = required | .transports.docker[$private] = required
+        end
+    ' "$source_policy" > "$work/policy.json"
+
+    for repo in "$public" "$private"; do
+        name=${repo##*/}.yaml
+        printf 'docker:\n  %s:\n    use-sigstore-attachments: true\n' "$repo" > "$work/$name"
+        if [[ -e $discovery/$name ]]; then
+            check_project_discovery_file "$discovery/$name" "$repo"
+        fi
+    done
+    check_discovery inherited
+
+    [[ -e $key ]] || install -D -o root -g root -m 0644 -- "$work/key" "$key"
+    restorecon "$key"
+    for repo in "$public" "$private"; do
+        name=${repo##*/}.yaml
+        [[ -e $discovery/$name ]] || install -D -o root -g root -m 0644 -- "$work/$name" "$discovery/$name"
+        restorecon "$discovery/$name"
+    done
+    validate "$work/policy.json"
+    check_discovery prepared
+
+    # Replace the policy last and keep the first administrator backup.
+    if ! jq -es '.[0] == .[1]' "$source_policy" "$work/policy.json" >/dev/null; then
+        if [[ -e $policy && ! -e $backup ]]; then
+            cp -a -- "$policy" "$backup"
+        fi
+        install -o root -g root -m 0644 -- "$work/policy.json" "$work/install-policy.json"
+        mv -T -- "$work/install-policy.json" "$policy"
+    fi
+    restorecon "$policy"
+
+    # Check the actual default loader, installed contents and metadata before success.
+    check_local_directories
+    for path in "$key" "$policy" "$discovery/aurora-dx-nix"{,-test}.yaml; do
+        [[ -f $path ]] || fail "Missing installed verification file: $path"
+        check_local_metadata "$path" file
+        matchpathcon -V "$path"
+    done
+    printf '%s  %s\n' "$checksum" "$key" | sha256sum --check --status ||
+        fail 'Installed public key does not match the approved SHA-256'
+    jq -es 'length == 2 and .[0] == .[1]' "$work/policy.json" "$policy" >/dev/null ||
+        fail 'Installed local policy differs from validated candidate'
+    validate ''
+    check_discovery prepared
+    for repo in "$public" "$private"; do
+        check_project_discovery_file "$discovery/${repo##*/}.yaml" "$repo"
+    done
+    printf 'Installed and validated local signature verification configuration for both project repositories.\n'
+}
+
+# Manage only the inherited automatic-update timers, preserving enabled and
+# active states independently. Unusual systemd configurations require review.
+update_timers=(uupd.timer bootc-fetch-apply-updates.timer rpm-ostreed-automatic.timer)
+update_services=(uupd.service uupd-manual.service bootc-fetch-apply-updates.service rpm-ostreed-automatic.service)
+declare -A original_enabled=() original_active=()
+timers_changed=false
+
+read_timer_state() {
+    local output field value
+    unit_load='' unit_enabled='' unit_active=''
+    output=$(systemctl show --property=LoadState --property=UnitFileState --property=ActiveState "$1") || return 1
+    while IFS='=' read -r field value; do
+        case "$field" in
+            LoadState) unit_load=$value ;;
+            UnitFileState) unit_enabled=$value ;;
+            ActiveState) unit_active=$value ;;
+        esac
+    done <<< "$output"
+    [[ -n $unit_load && -n $unit_active ]]
+}
+
+check_update_services() {
+    local service state
+    for service in "${update_services[@]}"; do
+        state=$(systemctl show --property=ActiveState --value "$service") ||
+            fail "Cannot determine update service state: $service"
+        [[ $state == inactive ]] ||
+            fail "Update service $service is $state; wait for it to finish safely and retry"
+    done
+}
+
+record_update_timers() {
+    local timer
+    for timer in "${update_timers[@]}"; do
+        read_timer_state "$timer" || fail "Cannot inspect timer $timer"
+        case "$unit_load:$unit_enabled:$unit_active" in
+            not-found::inactive)
+                printf 'Original update timer %s: not installed\n' "$timer"
+                continue ;;
+            loaded:enabled:active|loaded:enabled:inactive|loaded:disabled:active|loaded:disabled:inactive|masked:masked:inactive|loaded:masked:inactive)
+                original_enabled["$timer"]=$unit_enabled
+                original_active["$timer"]=$unit_active ;;
+            *) fail "Unexpected update timer $timer state ($unit_load/$unit_enabled/$unit_active); review manually" ;;
+        esac
+        printf 'Original update timer %s: %s, %s\n' "$timer" "$unit_enabled" "$unit_active"
+    done
+}
+
+# Also used for best-effort suspension on an error, including a failed restore.
+pause_update_timers() {
+    local timer failed=0
+    for timer in "${update_timers[@]}"; do
+        [[ -v original_enabled[$timer] ]] || continue
+        if ! read_timer_state "$timer"; then
+            printf 'Cannot inspect %s during suspension.\n' "$timer" >&2
+            failed=1
+            continue
+        fi
+        if [[ ${original_enabled[$timer]} == masked ]]; then
+            [[ $unit_enabled == masked && $unit_active == inactive ]] || failed=1
+            continue
+        fi
+        if [[ $unit_enabled == enabled ]]; then
+            systemctl disable --now "$timer" || failed=1
+        elif [[ $unit_enabled == disabled ]]; then
+            if [[ $unit_active != inactive ]]; then
+                systemctl stop "$timer" || failed=1
+            fi
+        else
+            printf 'Unexpected timer state for %s during suspension: %s\n' "$timer" "$unit_enabled" >&2
+            failed=1
+        fi
+    done
+    for timer in "${update_timers[@]}"; do
+        [[ -v original_enabled[$timer] ]] || continue
+        if ! read_timer_state "$timer" || [[ $unit_active != inactive ]] ||
+            { [[ ${original_enabled[$timer]} == masked ]] && [[ $unit_enabled != masked ]]; } ||
+            { [[ ${original_enabled[$timer]} != masked ]] && [[ $unit_enabled != disabled ]]; }; then
+            printf 'Unable to confirm suspension of %s.\n' "$timer" >&2
+            failed=1
+        fi
+    done
+    return "$failed"
+}
+
+restore_update_timers() {
+    local timer
+    # Restore enablement before starting any timer.
+    for timer in "${update_timers[@]}"; do
+        [[ -v original_enabled[$timer] ]] || continue
+        if [[ ${original_enabled[$timer]} == enabled ]]; then
+            systemctl enable "$timer" || fail "Could not restore enablement of $timer"
+        fi
+    done
+    for timer in "${update_timers[@]}"; do
+        [[ -v original_active[$timer] ]] || continue
+        if [[ ${original_active[$timer]} == active ]]; then
+            systemctl start "$timer" || fail "Could not restore activity of $timer"
+        fi
+    done
+    for timer in "${update_timers[@]}"; do
+        [[ -v original_enabled[$timer] ]] || continue
+        read_timer_state "$timer" &&
+            [[ $unit_enabled == "${original_enabled[$timer]}" && $unit_active == "${original_active[$timer]}" ]] ||
+            fail "Restored timer state differs from the original for $timer"
+        printf 'Restored update timer %s: %s, %s\n' "$timer" "$unit_enabled" "$unit_active"
+    done
+}
+
+update_cleanup() {
+    local rc=$?
+    trap - EXIT HUP INT TERM
+    if $timers_changed && (( rc != 0 )); then
+        if pause_update_timers; then
+            printf 'Automatic update timers remain suspended.\n' >&2
+        else
+            printf 'ERROR: Could not confirm all automatic update timers are suspended. Inspect them manually.\n' >&2
+        fi
+        printf 'Review the failure, validate effective trust and restore the original timer settings printed above only when safe.\n' >&2
+    fi
+    exit "$rc"
+}
+
+# The privileged operation runs in a child shell so its existing backup and
+# cleanup traps do not replace the timer-lifecycle trap. Do not run competing
+# deployment or trust changes while this utility is in progress.
+run_with_paused_updates() {
+    exec {update_lock}>/run/aurora-dx-nix-image-trust.lock
+    flock -n "$update_lock" || fail 'Another OS image trust operation is running'
+    record_update_timers
+    check_update_services
+    trap update_cleanup EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    timers_changed=true
+    pause_update_timers || fail 'Could not suspend automatic updates'
+    check_update_services
+    ( trap - EXIT HUP INT TERM; "$@" )
+    restore_update_timers
+    timers_changed=false
+}
+
 if [[ $1 == --migrate ]]; then
-    migrate
-    exit 0
-fi
-[[ -f $1 && -r $1 ]] || fail 'Provide the approved project public key or --migrate'
-
-# Incomplete built-in configuration also requires review before local installation.
-for path in /usr/lib/pki/containers/aurora-dx-nix.pub /usr/share/containers/registries.d/aurora-dx-nix{,-test}.yaml; do
-    [[ ! -e $path && ! -L $path ]] || fail "Built-in signature verification configuration is present at $path"
-done
-check_local_directories
-[[ $(getenforce) == Enforcing ]] || fail 'SELinux must be enforcing'
-for path in "$key" "$policy" "$backup" "$discovery/aurora-dx-nix"{,-test}.yaml; do
-    check_local_metadata "$path" file
-done
-
-# The native rootful loader prefers /etc over /usr/share. Do not use
-# /usr/etc as a fallback: it is OSTree's factory configuration snapshot.
-if [[ -f $policy ]]; then
-    source_policy=$policy
-elif [[ -f $vendor ]]; then
-    source_policy=$vendor
+    run_with_paused_updates migrate
 else
-    fail 'No supported container signature verification policy found'
+    [[ -f $1 && -r $1 ]] || fail 'Provide the approved project public key or --migrate'
+    run_with_paused_updates prepare_local "$1"
 fi
-
-# Check image-provided defaults separately from the active policy. The latter
-# may already contain the exact local project rules on repeated preparation.
-for path in "$vendor" /usr/etc/containers/policy.json; do
-    [[ -e $path || -L $path ]] || continue
-    check_local_metadata "$path" file
-    jq -e --arg public "$public" --arg private "$private" '
-        def project_scope($repo): . == $repo or startswith($repo + ":") or startswith($repo + "@") or startswith($repo + "/");
-        .transports.docker | type == "object" and
-            (any(keys[]; project_scope($public) or project_scope($private)) | not)
-    ' "$path" >/dev/null || fail "Review the OS image signature verification configuration at $path first; use the built-in configuration when present"
-done
-
-work=$(mktemp -d -- /etc/containers/.project-image-trust.XXXXXXXX)
-trap 'rm -rf -- "$work"' EXIT
-install -m 0644 -- "$1" "$work/key"
-printf '%s  %s\n' "$checksum" "$work/key" | sha256sum --check --status ||
-    fail 'Public key does not match the approved SHA-256'
-[[ ! -e $key ]] || cmp -s -- "$work/key" "$key" || fail "Conflicting public key at $key"
-
-printf '[[registry]]\nlocation = "%s"\nblocked = true\n' "$probe_registry" > "$work/registries.conf"
-
-validate ''
-
-# Preserve the inherited rules and reject conflicting project requirements.
-jq -e --arg public "$public" --arg private "$private" --arg key "$key" '
-    def required: [{type:"sigstoreSigned",keyPath:$key,signedIdentity:{type:"matchRepository"}}];
-    def conflict($repo): if .key == $repo then .value != required
-        else .key | startswith($repo + ":") or startswith($repo + "@") or startswith($repo + "/")
-        end;
-    if .default != [{type:"reject"}] or .transports.docker[""] != [{type:"insecureAcceptAnything"}]
-        then error("Expected Aurora global reject and Docker fallback")
-    elif any(.transports.docker | to_entries[]; conflict($public) or conflict($private))
-        then error("Conflicting project policy scope")
-    else .transports.docker[$public] = required | .transports.docker[$private] = required
-    end
-' "$source_policy" > "$work/policy.json"
-
-for repo in "$public" "$private"; do
-    name=${repo##*/}.yaml
-    printf 'docker:\n  %s:\n    use-sigstore-attachments: true\n' "$repo" > "$work/$name"
-    if [[ -e $discovery/$name ]]; then
-        check_project_discovery_file "$discovery/$name" "$repo"
-    fi
-done
-check_discovery inherited
-
-[[ -e $key ]] || install -D -o root -g root -m 0644 -- "$work/key" "$key"
-restorecon "$key"
-for repo in "$public" "$private"; do
-    name=${repo##*/}.yaml
-    [[ -e $discovery/$name ]] || install -D -o root -g root -m 0644 -- "$work/$name" "$discovery/$name"
-    restorecon "$discovery/$name"
-done
-validate "$work/policy.json"
-check_discovery prepared
-
-# Replace the policy last and keep the first administrator backup.
-if ! jq -es '.[0] == .[1]' "$source_policy" "$work/policy.json" >/dev/null; then
-    if [[ -e $policy && ! -e $backup ]]; then
-        cp -a -- "$policy" "$backup"
-    fi
-    install -o root -g root -m 0644 -- "$work/policy.json" "$work/install-policy.json"
-    mv -T -- "$work/install-policy.json" "$policy"
-fi
-restorecon "$policy"
-
-# Check the actual default loader, installed contents and metadata before success.
-check_local_directories
-for path in "$key" "$policy" "$discovery/aurora-dx-nix"{,-test}.yaml; do
-    [[ -f $path ]] || fail "Missing installed verification file: $path"
-    check_local_metadata "$path" file
-    matchpathcon -V "$path"
-done
-printf '%s  %s\n' "$checksum" "$key" | sha256sum --check --status ||
-    fail 'Installed public key does not match the approved SHA-256'
-jq -es 'length == 2 and .[0] == .[1]' "$work/policy.json" "$policy" >/dev/null ||
-    fail 'Installed local policy differs from validated candidate'
-validate ''
-check_discovery prepared
-for repo in "$public" "$private"; do
-    check_project_discovery_file "$discovery/${repo##*/}.yaml" "$repo"
-done
-printf 'Installed and validated local signature verification configuration for both project repositories.\n'
