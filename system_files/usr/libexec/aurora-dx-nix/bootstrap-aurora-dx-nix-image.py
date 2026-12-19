@@ -108,7 +108,7 @@ def discovery_paths(base):
 LEGACY_FILES = (LOCAL_POLICY, LOCAL_KEY, *discovery_paths(CONTAINERS).values())
 
 
-def check_trust():
+def inspect_local_trust():
     # Look for locally installed image-signature verification files without requiring sudo.
     # This reports possible overrides of the image's settings; it does not verify signature enforcement.
     legacy = uncertain = False
@@ -132,12 +132,79 @@ def check_trust():
                 legacy |= any(value.encode() in policy for value in (*REPOS, str(LOCAL_KEY)))
     except OSError:
         uncertain = True
-    if legacy:
+    return legacy, uncertain
+
+
+def inspect_image_trust():
+    # Detect project-specific vendor files or policy references, not generic Aurora trust.
+    found = uncertain = False
+    for path in (VENDOR_KEY, *discovery_paths(VENDOR).values(), VENDOR_POLICY):
+        try:
+            if not present(path):
+                continue
+            if path == VENDOR_POLICY:
+                if path.is_symlink() or not path.is_file():
+                    uncertain = True
+                else:
+                    found |= any(value.encode() in path.read_bytes()
+                                 for value in (*REPOS, str(VENDOR_KEY)))
+            else:
+                found = True
+        except OSError:
+            uncertain = True
+    return found, uncertain
+
+
+def trust_presence(found, uncertain):
+    if found:
+        return "Present (inspection incomplete)" if uncertain else "Present"
+    return "Unknown" if uncertain else "Absent"
+
+
+def effective_trust_status():
+    # Only the root context can validate the policy used by bootc; never elevate automatically.
+    if os.geteuid() != 0:
+        return "Not verified (run with sudo -H for effective policy validation)"
+    os.umask(0o077)
+    os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", LC_ALL="C")
+    try:
+        validate_root_settings()
+    except (Error, OSError, subprocess.SubprocessError) as error:
+        return f"Not verified ({error})"
+    try:
+        base, key = (CONTAINERS, LOCAL_KEY) if present(LOCAL_POLICY) else (VENDOR, VENDOR_KEY)
+        with TemporaryDirectory(prefix=".aurora-image-trust-check.", dir="/var/tmp") as scratch:
+            validate_trust_files(base, key)
+            verify_discovery(native_probe(Path(scratch)), discovery_paths(base))
+    except (Error, ValueError, KeyError, TypeError) as error:
+        return f"Invalid ({error})"
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"Not verified ({error})"
+    return "Validated (effective project policy and discovery; not a registry signature or bootc deployment test)"
+
+
+def check_trust(*, quiet=False):
+    local, uncertain = inspect_local_trust()
+    if not quiet:
+        image, image_uncertain = inspect_image_trust()
+        if uncertain or image_uncertain:
+            migration = "Unknown (inspection incomplete)"
+        elif local and image:
+            migration = "Yes (validate image-managed trust before migration)"
+        elif local:
+            migration = "No (local trust only; switch to the project image first)"
+        else:
+            migration = "No"
+        print(f"Local trust: {trust_presence(local, uncertain)}")
+        print(f"Image-managed trust: {trust_presence(image, image_uncertain)}")
+        print(f"Effective signature verification: {effective_trust_status()}")
+        print(f"Migration needed: {migration}")
+    if local:
         notice("NOTICE: Potential legacy project OS image trust configuration detected.")
     if uncertain:
         notice("NOTICE: The local OS image trust configuration could not be fully inspected.")
         return 2
-    return int(legacy)
+    return int(local)
 
 
 def read_timers():
@@ -665,12 +732,14 @@ def main():
         ("disable-updates", "Save and suspend automatic OS updates"),
         ("restore-updates", "Restore the saved automatic update timer settings"),
         ("migrate-to-image-trust", "Validate image-managed trust and offer to remove local overrides"),
-        ("check-trust", "Inspect local trust overrides without modifying the system"),
+        ("check-trust", "Report project trust status without modifying the system"),
     ):
-        commands.add_parser(command, help=help_text)
+        subcommand = commands.add_parser(command, help=help_text)
+        if command == "check-trust":
+            subcommand.add_argument("--quiet", action="store_true", help="Only report legacy trust warnings and exit status")
     args = parser.parse_args()
     if args.command == "check-trust":
-        return check_trust()
+        return check_trust(quiet=args.quiet)
 
     try:
         if os.geteuid() != 0:
