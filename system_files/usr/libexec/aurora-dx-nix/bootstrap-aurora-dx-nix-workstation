@@ -16,7 +16,7 @@ confirm() {
 # The image trust utility owns detection; bootstrap owns user interaction.
 warn_legacy_image_trust() {
     local status
-    if /usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-image.sh --check; then
+    if /usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-image.py check-trust; then
         return 0
     else
         status=$?

@@ -5,4 +5,4 @@ bootstrap-aurora-dx-nix-workstation branch='main':
 
 # Explicitly validate and remove redundant local project image trust overrides.
 migrate-image-trust:
-    sudo -H /usr/bin/bash /usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-image.sh --migrate
+    sudo -H /usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-image.py migrate-to-image-trust

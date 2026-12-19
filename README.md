@@ -15,6 +15,11 @@ digests with a bootc signature policy and obtain approval before deploying
 candidate images or enabling operational updates. Secure Boot has its own
 verification path.
 
+The image includes `bootstrap-aurora-dx-nix-image.py` under
+`/usr/libexec/aurora-dx-nix/`. Run it with `--help` for image trust, switching,
+and automatic OS update commands. `ujust migrate-image-trust` starts the
+explicit migration to image-managed signature verification.
+
 Use `just check` and `just lint` for source review. Deploy and verify approved
 candidate digests on the dedicated snapshot VM using known-good vm snapshots.
 Keep the trusted development VM
