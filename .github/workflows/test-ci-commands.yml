@@ -22,7 +22,7 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
-          cosign-release: 'v3.1.5'
+          cosign-release: 'v3.1.7'
       - name: Build public Fedora bootc fixture
         shell: bash
         run: |

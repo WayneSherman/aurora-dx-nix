@@ -55,6 +55,14 @@
       "separateMinorPatch": false,
       "separateMultipleMajor": false,
       "separateMultipleMinor": false
+    },
+    // Temporarily disabled pending Chunkah RPM 6 compatibility (issue #46).
+    // https://github.com/WayneSherman/aurora-dx-nix/issues/46
+    {
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["rpm"],
+      "matchDepNames": ["chatgpt"],
+      "enabled": false
     }
   ],
   // The pinned Nix integration fixture is maintained manually.
