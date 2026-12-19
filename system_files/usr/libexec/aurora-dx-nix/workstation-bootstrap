@@ -13,10 +13,62 @@ confirm() {
     read -r -p "$1 [y/N] " answer && [[ $answer == y || $answer == Y || $answer == yes ]]
 }
 
+# Advisory-only check: identify project-specific local overrides, not every
+# administrator policy. The migration utility performs authoritative validation.
+warn_legacy_image_trust() {
+    local config_root=$1 path status
+    local legacy=false uncertain=false
+
+    for path in "$config_root" "$config_root/containers" "$config_root/containers/registries.d" \
+        "$config_root/pki" "$config_root/pki/containers"; do
+        if [[ -e $path || -L $path ]] && [[ ! -d $path || ! -x $path ]]; then
+            uncertain=true
+        fi
+    done
+    for path in "$config_root/pki/containers/aurora-dx-nix.pub" \
+        "$config_root/containers/registries.d/aurora-dx-nix"{,-test}.yaml; do
+        if [[ -e $path || -L $path ]]; then
+            legacy=true
+        fi
+    done
+
+    path="$config_root/containers/policy.json"
+    if [[ -e $path || -L $path ]]; then
+        if [[ -f $path && ! -L $path && -r $path ]]; then
+            if grep -Fq -e 'ghcr.io/waynesherman/aurora-dx-nix' \
+                -e '/etc/pki/containers/aurora-dx-nix.pub' -- "$path"; then
+                legacy=true
+            else
+                status=$?
+                [[ $status == 1 ]] || uncertain=true
+            fi
+        else
+            uncertain=true
+        fi
+    fi
+
+    if $legacy || $uncertain; then
+        printf '\n' >&2
+        if $legacy; then
+            printf 'NOTICE: Potential legacy project OS image trust configuration detected.\n' >&2
+        fi
+        if $uncertain; then
+            printf 'NOTICE: The local OS image trust configuration could not be fully inspected.\n' >&2
+        fi
+        printf '%s\n' \
+            'To review and migrate, suspend automatic OS updates and run:' \
+            '  ujust migrate-image-trust' \
+            'Migration is separate from workstation bootstrap and is never run automatically.' >&2
+        confirm 'Continue workstation bootstrap without migration?' ||
+            fail 'Exited before workstation configuration. Review OS image trust maintenance and rerun when ready.'
+    fi
+}
+
 [[ $EUID == 1000 ]] || fail 'Run as the primary workstation user (UID 1000).'
 [[ -t 0 && -t 1 ]] || fail 'Run from an interactive terminal.'
 [[ $HOME == /* && -d $HOME && -O $HOME && -w $HOME ]] ||
     fail 'A writable home directory owned by the primary user is required.'
+warn_legacy_image_trust /etc
 exec {lock_fd}<"$HOME"
 flock -n "$lock_fd" || fail 'Another workstation bootstrap is running.'
 
