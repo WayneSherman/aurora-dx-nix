@@ -51,6 +51,8 @@ The image includes `bootstrap-aurora-dx-nix-image.py` under
 `/usr/libexec/aurora-dx-nix/`. Run it with `--help` for image trust, switching,
 and automatic OS update commands. `ujust migrate-image-trust` starts the
 explicit migration to image-managed signature verification.
+See the [image bootstrap helper guide](docs/bootstrap-aurora-dx-nix-image.md)
+for all subcommands, image switching, update controls, and migration.
 
 Use `just check` and `just lint` for source review. Deploy and verify approved
 candidate digests on the dedicated snapshot VM using known-good vm snapshots.
