@@ -1,8 +1,8 @@
 # Set up repository access and apply workstation configuration as the primary user.
 [positional-arguments]
-workstation-bootstrap branch='main':
-    @/usr/libexec/aurora-dx-nix/workstation-bootstrap "$1"
+bootstrap-aurora-dx-nix-workstation branch='main':
+    @/usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-workstation "$1"
 
 # Explicitly validate and remove redundant local project image trust overrides.
 migrate-image-trust:
-    sudo -H /usr/bin/bash /usr/libexec/aurora-dx-nix/prepare-project-image-trust.sh --migrate
+    sudo -H /usr/bin/bash /usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-image.sh --migrate

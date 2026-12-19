@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 
 fail() {
-    printf 'workstation-bootstrap: %s\n' "$*" >&2
+    printf 'bootstrap-aurora-dx-nix-workstation: %s\n' "$*" >&2
     exit 1
 }
 
@@ -16,7 +16,7 @@ confirm() {
 # The image trust utility owns detection; bootstrap owns user interaction.
 warn_legacy_image_trust() {
     local status
-    if /usr/libexec/aurora-dx-nix/prepare-project-image-trust.sh --check; then
+    if /usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-image.sh --check; then
         return 0
     else
         status=$?
@@ -142,7 +142,7 @@ effective=$(ssh -G "$alias_name") || fail 'Unable to read the effective SSH conf
 if ! check_ssh_config <<<"$effective"; then
     grep -Fxq "hostname $alias_name" <<<"$effective" ||
         fail "Review the existing SSH settings for $alias_name."
-    candidate=$(mktemp "$ssh_dir/.workstation-bootstrap.XXXXXX")
+    candidate=$(mktemp "$ssh_dir/.bootstrap-aurora-dx-nix-workstation.XXXXXX")
     trap 'rm -f -- "$candidate"' EXIT
     if [[ -f $ssh_config ]]; then
         cp --preserve=mode -- "$ssh_config" "$candidate"
