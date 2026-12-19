@@ -13,10 +13,30 @@ confirm() {
     read -r -p "$1 [y/N] " answer && [[ $answer == y || $answer == Y || $answer == yes ]]
 }
 
+# The image trust utility owns detection; bootstrap owns user interaction.
+warn_legacy_image_trust() {
+    local status
+    if /usr/libexec/aurora-dx-nix/prepare-project-image-trust.sh --check; then
+        return 0
+    else
+        status=$?
+    fi
+    if [[ $status != 1 && $status != 2 ]]; then
+        printf 'NOTICE: OS image trust check did not complete successfully.\n' >&2
+    fi
+    printf '\n%s\n' \
+        'To review and migrate, run:' \
+        '  ujust migrate-image-trust' \
+        'Migration is separate from workstation bootstrap and is never run automatically.' >&2
+    confirm 'Continue workstation bootstrap without migration?' ||
+        fail 'Exited before workstation configuration. Review OS image trust maintenance and rerun when ready.'
+}
+
 [[ $EUID == 1000 ]] || fail 'Run as the primary workstation user (UID 1000).'
 [[ -t 0 && -t 1 ]] || fail 'Run from an interactive terminal.'
 [[ $HOME == /* && -d $HOME && -O $HOME && -w $HOME ]] ||
     fail 'A writable home directory owned by the primary user is required.'
+warn_legacy_image_trust
 exec {lock_fd}<"$HOME"
 flock -n "$lock_fd" || fail 'Another workstation bootstrap is running.'
 
