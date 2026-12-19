@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-version=26.1215.40051-1.x86_64
+version=26.1120.50957-1.x86_64
 workdir=$(mktemp -d)
 trap 'rm -rf -- "$workdir"' EXIT
 rpm_file="$workdir/chatgpt-$version.rpm"
