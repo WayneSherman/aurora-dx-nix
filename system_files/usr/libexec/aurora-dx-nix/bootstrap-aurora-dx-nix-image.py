@@ -505,9 +505,9 @@ def backup_file(source, target):
         raise Error(f"Backup verification failed for {source}")
 
 
-def install_trust(public_key, work):
+def install_trust(key, work):
     # Install or validate local image-signature verification on Aurora systems without image-provided trust.
-    # Install the signature policy only after validating the public key and signature-discovery files.
+    # Install the signature policy only after validating signature discovery with the approved key.
     if any(present(path) for path in (VENDOR_KEY, *discovery_paths(VENDOR).values())):
         raise Error("Built-in signature verification configuration is present. Use image-managed trust.")
     for path in (*LEGACY_FILES, POLICY_BACKUP):
@@ -521,8 +521,6 @@ def install_trust(public_key, work):
             if not isinstance(docker, dict) or any(scoped(scope, repo) for scope in docker for repo in REPOS):
                 raise Error(f"Review built-in project signature policy at {path}")
 
-    key = public_key.read_bytes()
-    verify_key(key)
     if present(LOCAL_KEY) and LOCAL_KEY.read_bytes() != key:
         raise Error(f"Conflicting public key at {LOCAL_KEY}")
 
@@ -759,15 +757,19 @@ def main():
                 manage_updates(disable=args.command == "disable-updates")
                 return 0
             validate_root_settings()
-            if args.command == "install-trust" and not args.public_key.is_file():
-                raise Error("Provide the approved project public key as a readable file.")
+            key = None
+            if args.command == "install-trust":
+                if not args.public_key.is_file():
+                    raise Error("Provide the approved project public key as a readable file.")
+                key = args.public_key.read_bytes()
+                verify_key(key)
             with TemporaryDirectory(prefix=".aurora-image-trust.", dir="/var/tmp") as scratch:
                 work = Path(scratch)
                 with pause_updates():
                     if args.command in ("switch-main", "switch-test"):
                         switch(f"{TEST}:test" if args.command == "switch-test" else f"{MAIN}:latest", work)
-                    elif args.command == "install-trust":
-                        install_trust(args.public_key, work)
+                    elif key is not None:
+                        install_trust(key, work)
                     else:
                         migrate_to_image_trust(work)
     except (Error, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
