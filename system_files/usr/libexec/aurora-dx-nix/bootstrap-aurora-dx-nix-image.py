@@ -58,7 +58,8 @@ def run(*args, capture=False, check=True):
 
 def confirm(message):
     notice(f"{message} [y/N]")
-    return sys.stdin.readline().strip().lower() in ("y", "yes")
+    answer = sys.stdin.readline()
+    return answer.endswith("\n") and answer.strip().lower() in ("y", "yes")
 
 
 def metadata(path, *, directory=False):
@@ -252,7 +253,7 @@ def manage_updates(*, disable):
 
 
 @contextmanager
-def pause_for_trust():
+def pause_updates():
     check_update_services()
     original = read_timers()
     if (saved := read_update_record()) is not None and original != suspended(saved):
@@ -592,9 +593,6 @@ def private_access(image):
 
 
 def switch(image, work):
-    check_update_services()
-    if (saved := read_update_record()) is not None and read_timers() != suspended(saved):
-        raise Error("The saved suspension differs from this deployment. Review and rerun disable-updates.")
     base, key = (CONTAINERS, LOCAL_KEY) if metadata(LOCAL_POLICY) else (VENDOR, VENDOR_KEY)
     validate_trust_files(base, key)
     verify_discovery(native_probe(work), discovery_paths(base))
@@ -649,14 +647,13 @@ def main():
                 raise Error("Provide the approved project public key as a readable file.")
             with TemporaryDirectory(prefix=".aurora-image-trust.", dir="/var/tmp") as scratch:
                 work = Path(scratch)
-                if args.command in ("switch-main", "switch-test"):
-                    switch(f"{TEST}:test" if args.command == "switch-test" else f"{MAIN}:latest", work)
-                else:
-                    with pause_for_trust():
-                        if args.command == "install-trust":
-                            install_trust(args.public_key, work)
-                        else:
-                            migrate_to_image_trust(work)
+                with pause_updates():
+                    if args.command in ("switch-main", "switch-test"):
+                        switch(f"{TEST}:test" if args.command == "switch-test" else f"{MAIN}:latest", work)
+                    elif args.command == "install-trust":
+                        install_trust(args.public_key, work)
+                    else:
+                        migrate_to_image_trust(work)
     except (Error, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         notice(f"OS image bootstrap: {error}")
         return 1
