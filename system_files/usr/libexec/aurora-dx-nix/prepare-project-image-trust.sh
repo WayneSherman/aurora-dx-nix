@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# Install local OS image signature verification configuration or remove redundant local files.
+# Install local OS image signature verification configuration or migrate to image-managed trust.
 set -euo pipefail
 umask 077
 
@@ -248,7 +248,7 @@ for path in sorted(loaded - expected):
 PYTHON
 }
 
-# Migration is deliberately limited to the known, redundant project overrides.
+# Migration is deliberately limited to the known project trust file paths.
 migration_cleanup() {
     local rc=$? path i failed=0
     trap - EXIT HUP INT TERM
@@ -266,7 +266,7 @@ migration_cleanup() {
             printf 'ERROR: automatic restoration incomplete; use the backup at %s\n' "$migration_backup" >&2
             rc=1
         else
-            printf 'Removal of redundant verification files failed; originals restored from %s\n' "$migration_backup" >&2
+            printf 'Migration failed; originals restored from %s\n' "$migration_backup" >&2
         fi
     fi
     rm -rf -- "$work"
@@ -276,7 +276,7 @@ migration_cleanup() {
 migrate() {
     local vendor_key=/usr/lib/pki/containers/aurora-dx-nix.pub
     local vendor_discovery=/usr/share/containers/registries.d
-    local path repo name booted_digest initial_state final_state
+    local path repo name booted_digest initial_state final_state answer
     local -a vendor_files=("$vendor" "$vendor_key") legacy_files=("$policy" "$key")
     migration_paths=()
     migration_removed=()
@@ -313,36 +313,9 @@ migrate() {
             migration_paths+=("$path")
         fi
     done
-    if [[ -e $key ]]; then
-        cmp -s -- "$vendor_key" "$key" || fail "Conflicting public key at $key"
-    fi
-    if [[ -e $policy ]]; then
-        if jq -es --arg p "$public" --arg t "$private" --arg old "$key" '
-            .[0] == .[1] or
-            ((.[0] | .transports.docker[$p][0].keyPath = $old | .transports.docker[$t][0].keyPath = $old) == .[1])
-        ' "$vendor" "$policy" >/dev/null; then
-            :
-        else
-            # Normalize only the deliberate local key path; preserve other differences.
-            diff -u --label 'OS image policy' --label 'Local policy (normalized key paths)' \
-                <(jq -S . "$vendor") \
-                <(jq -S --arg p "$public" --arg t "$private" --arg old "$key" --arg vk "$vendor_key" '
-                    reduce [$p, $t][] as $repo (.;
-                        if .transports.docker[$repo][0].keyPath? == $old
-                        then .transports.docker[$repo][0].keyPath = $vk else . end)
-                ' "$policy") >&2 || :
-            fail 'Local policy differs from OS image policy; preserve it and review administrator modifications or upstream/project policy changes'
-        fi
-        if jq -e --arg old "$key" '[.. | strings] | index($old) != null' "$policy" >/dev/null; then
-            [[ -f $key ]] || fail 'Local policy references a missing legacy public key'
-        fi
-    fi
     for repo in "$public" "$private"; do
         name=${repo##*/}.yaml
         check_project_discovery_file "$vendor_discovery/$name" "$repo"
-        if [[ -e $discovery/$name ]]; then
-            check_project_discovery_file "$discovery/$name" "$repo"
-        fi
     done
     work=$(mktemp -d -- /var/tmp/.project-image-trust-migration.XXXXXXXX)
     trap migration_cleanup EXIT
@@ -372,6 +345,17 @@ migrate() {
         ' bash "$work/etc-containers" "$work/pki-containers"
         check_discovery prepared
 
+        printf '\n%s\n' \
+            'This will switch OS image signature verification to the settings maintained by your signed OS image.' \
+            'The local trust files listed below will be backed up and removed.' \
+            'Any customizations in those files will no longer be active.' >&2
+        printf '  %s\n' "${migration_paths[@]}" >&2
+        printf 'Continue with migration? [y/N] ' >&2
+        if ! IFS= read -r answer || [[ $answer != [yY] && $answer != [yY][eE][sS] ]]; then
+            printf '\nMigration cancelled; local trust files were not changed.\n' >&2
+            return 0
+        fi
+
         migration_backup=$(mktemp -d -- /var/lib/aurora-image-trust-migration.XXXXXXXX)
         for path in "${migration_paths[@]}"; do
             mkdir -p -- "$migration_backup${path%/*}"
@@ -389,7 +373,7 @@ migrate() {
     else
         discovery=$vendor_discovery
     fi
-    # Verify the actual default loader after removing the redundant overrides.
+    # Verify the actual default loader after removing the local overrides.
     validate ''
     check_discovery prepared
     for path in "${legacy_files[@]}"; do
