@@ -56,11 +56,12 @@ def run(*args, capture=False, check=True):
     return subprocess.run(args, check=check, text=True, errors="replace", capture_output=capture)
 
 
-def confirm(message):
-    # Accept only y or yes followed by Enter; empty input or EOF cancels.
-    notice(f"{message} [y/N]")
+def confirm(message, *, default_yes=False):
+    # EOF cancels; Enter accepts the default. Migration still requires explicit consent.
+    notice(f"{message} {'[Y/n]' if default_yes else '[y/N]'}")
     answer = sys.stdin.readline()
-    return answer.endswith("\n") and answer.strip().lower() in ("y", "yes")
+    return answer.endswith("\n") and (answer.strip().lower() in ("y", "yes")
+                                       or (default_yes and not answer.strip()))
 
 
 def metadata(path, *, directory=False):
@@ -351,8 +352,42 @@ def pause_updates():
         yield
         set_timers(original)
     except BaseException:
-        recover_timers(original)
+        recover_timers(saved if saved is not None else original, persistent=saved is not None)
         raise
+
+
+def ensure_switch_suspension():
+    # A stock-to-project switch needs persistent suspension across the reboot.
+    # A saved suspension is checked by pause_updates before any switch takes place.
+    if read_update_record() is not None:
+        return True
+    status = json.loads(run("bootc", "status", "--json", capture=True).stdout)
+    booted = status["status"]["booted"]
+    if not booted or not booted.get("image"):
+        raise Error("Cannot identify the booted OS image. Review bootc status before switching.")
+    ref = booted["image"]["image"]
+    if not isinstance(ref, str) or not ref:
+        raise Error("Cannot identify the booted OS image. Review bootc status before switching.")
+    if ref.split("@")[0].split(":")[0] in REPOS:
+        return True
+
+    notice("Initial project OS image switch detected.")
+    notice("Automatic OS updates should remain suspended until the new OS image and its")
+    notice("signature verification configuration have been validated.")
+    if not confirm("Suspend automatic OS updates and continue?", default_yes=True):
+        notice("Image switch cancelled. No update settings were changed or image staged.")
+        return False
+    manage_updates(disable=True)
+    return True
+
+
+def remind_restore_updates():
+    if read_update_record() is not None:
+        notice("Automatic OS updates remain suspended.")
+        notice("After validating the booted image and effective trust, restore the previous")
+        notice("settings if normal updates should resume:")
+        notice("  sudo -H /usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-image.py restore-updates")
+        notice("Keep updates suspended if required for controlled testing.")
 
 
 def validate_root_settings():
@@ -608,7 +643,7 @@ def migrate_to_image_trust(work):
         if deployment_state() != initial:
             raise Error("Deployment state changed during validation.")
         print(f"Image-managed signature verification validated on {initial[2]}.")
-        return
+        return True
 
     verify_discovery(native_probe(work, prefix=isolated_view(work, paths)), expected)
     notice("Migration uses the signature verification settings maintained by your signed OS image.")
@@ -617,7 +652,7 @@ def migrate_to_image_trust(work):
         notice(f"  {path}")
     if not confirm("Continue with migration?"):
         notice("Migration cancelled. Local trust files were left in place.")
-        return
+        return False
 
     if deployment_state() != initial:
         raise Error("Deployment state changed during confirmation.")
@@ -653,6 +688,7 @@ def migrate_to_image_trust(work):
         notice(f"Migration recovery backup: {backup}")
         raise
     print(f"Image-managed signature verification validated on {initial[2]}.")
+    return True
 
 
 def private_access(image):
@@ -768,15 +804,21 @@ def main():
                     raise Error("Provide the approved project public key as a readable file.")
                 key = args.public_key.read_bytes()
                 verify_key(key)
+            switching = args.command in ("switch-main", "switch-test")
+            if switching and not ensure_switch_suspension():
+                return 0
+            migrated = False
             with TemporaryDirectory(prefix=".aurora-image-trust.", dir="/var/tmp") as scratch:
                 work = Path(scratch)
                 with pause_updates():
-                    if args.command in ("switch-main", "switch-test"):
+                    if switching:
                         switch(f"{TEST}:test" if args.command == "switch-test" else f"{MAIN}:latest", work)
                     elif key is not None:
                         install_trust(key, work)
                     else:
-                        migrate_to_image_trust(work)
+                        migrated = migrate_to_image_trust(work)
+            if migrated:
+                remind_restore_updates()
     except (Error, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         notice(f"OS image bootstrap: {error}")
         return 1
