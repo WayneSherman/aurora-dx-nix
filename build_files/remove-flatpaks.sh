@@ -83,3 +83,8 @@ sed -Ei "/^flatpak \"(${excluded_pattern})\"$/d" "$manifest"
 sed -i "${migration}d" "$user_hook"
 bash -n "$user_hook"
 printf 'Flatpak defaults: removed %d entries and the Fcitx migration hook.\n' "${#excluded[@]}"
+
+# Publish the same exclusion list for explicit migration cleanup.
+install -d -m 0755 "$ublue/aurora-dx-nix"
+printf '%s\n' "${excluded[@]}" > "$ublue/aurora-dx-nix/excluded-flatpaks.txt"
+chmod 0644 "$ublue/aurora-dx-nix/excluded-flatpaks.txt"

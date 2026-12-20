@@ -15,6 +15,20 @@ other excluded apps can still be used, installed on demand, and updated.
 Application and runtime versions and their persistent data need separate
 recovery procedures from OS deployments.
 
+## Remove inherited defaults after switching images
+
+After booting the project image, run `ujust remove-default-flatpaks` from
+a terminal in the desktop session. The build generates
+`/usr/share/ublue-os/aurora-dx-nix/excluded-flatpaks.txt` from the same
+exclusion array used to filter the Aurora Brewfile.
+
+The command previews exact installed system refs, including excluded add-ons,
+and requires explicit confirmation. It does not remove user-scope refs,
+unrelated refs, unused runtimes, or application data. An excluded application
+that was intentionally installed system-wide is also a cleanup target;
+decline the prompt if it should be retained. The command is optional and
+does not run automatically. Repeating it with no matching refs succeeds.
+
 ## Review a base image update
 
 Inspect the exact base digest in `Containerfile`. Review the standard and DX
@@ -44,7 +58,11 @@ the intended deletions.
    suitable fresh state is available, verify the retained apps are selected
    and excluded IDs are not automatically installed. Compare the system
    and user installations separately.
-4. Run the applicable bootc update and native rollback sequence. Confirm the
+4. On a recoverable VM snapshot with excluded system refs, verify the cleanup
+   preview, declined and EOF confirmation, confirmed removal, preservation of
+   unrelated system refs, user refs and application data, and a successful
+   repeat with no targets. Verify inventory failures are reported.
+5. Run the applicable bootc update and native rollback sequence. Confirm the
    expected deployment after each reboot and compare the Flatpak refs,
    settings, and persistent data with the starting values. Use the VM
    snapshot for recovery outside the measured sequence.
