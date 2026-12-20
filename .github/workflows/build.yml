@@ -1,5 +1,4 @@
 ---
-# Temporary comment for same-branch CI cancellation verification.
 name: Build container image
 on:
   push:
