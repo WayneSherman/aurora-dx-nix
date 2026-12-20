@@ -695,6 +695,8 @@ def private_access(image):
     notice(f"Starting interactive GHCR login. Authorization will be saved to {AUTH_FILE}.")
     notice("At the Password: prompt, enter the approved GitHub personal access token (classic)")
     notice("for WayneSherman with only the read:packages scope, not the GitHub account password.")
+    notice("This token is for accessing the private bootc image in the GitHub Container Registry")
+    notice("(GHCR), not for accessing the workstation Git repository.")
     run("podman", "login", "--tls-verify=true", "--authfile", AUTH_FILE,
         "--username", "WayneSherman", "ghcr.io")
     run("chown", "root:root", AUTH_FILE)
