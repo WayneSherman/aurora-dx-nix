@@ -26,18 +26,17 @@ helper=/usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-image.py
 
 On stock Aurora or an older image, use the [README's initial trust bootstrap
 snippet](../README.md#bootstrap-initial-image-trust) to download, verify the
-public key, and run the helper. The snippet removes its temporary downloads.
-
-If performing several operations before switching to a project image, keep a
-standalone copy for the duration of the maintenance session:
+public key, and run the helper. The executable and verified public key remain
+in your home directory. Select the retained standalone helper:
 
 ```bash
-base=https://raw.githubusercontent.com/WayneSherman/aurora-dx-nix/main
-work=$(mktemp -d) &&
-helper="$work/bootstrap-aurora-dx-nix-image.py" &&
-curl -fsSL "$base/system_files/usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-image.py" -o "$helper" &&
-curl -fsSL "$base/cosign.pub" -o "$work/cosign.pub"
+helper="$HOME/bootstrap-aurora-dx-nix-image.py"
 ```
+
+If the full transition requires suspending automatic updates before installing
+trust, obtain the same two reviewed files separately in your home directory,
+verify the key as shown in the README, and make the helper executable before
+running `disable-updates`.
 
 Use only the trusted owner-controlled repository. Do not proceed if a download
 fails. The `main` download requires the helper to have been integrated there;
@@ -78,7 +77,7 @@ image-provided project trust. For the downloaded public key in the standalone
 example:
 
 ```bash
-sudo -H /usr/bin/python3 -I "$helper" install-trust "$work/cosign.pub"
+sudo -H /usr/bin/python3 -I "$helper" install-trust "$HOME/cosign.pub"
 ```
 
 Alternatively, supply the path to an approved local copy of `cosign.pub`.
