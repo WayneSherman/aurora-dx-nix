@@ -56,6 +56,18 @@ for all subcommands, image switching, update controls, and migration.
 For the complete initial OS and workstation setup, see the
 [bootstrap guide (private design repository)](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/operations/bootstrap.md).
 
+## Remove inherited Aurora Flatpaks
+
+After switching from stock Aurora or Aurora-DX, optionally run from a local KDE terminal:
+
+```bash
+ujust remove-default-flatpaks
+```
+
+Review the preview and confirm to remove excluded system-wide Flatpaks. User-scope
+installations, unrelated Flatpaks, and application data are preserved. See
+[Flatpak defaults](docs/flatpak-defaults.md) for details.
+
 Use `just check` and `just lint` for source review. Deploy and verify approved
 candidate digests on the dedicated snapshot VM using known-good vm snapshots.
 Keep the trusted development VM
