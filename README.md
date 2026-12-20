@@ -73,3 +73,8 @@ candidate digests on the dedicated snapshot VM using known-good vm snapshots.
 Keep the trusted development VM
 on stock Aurora-DX and personal workstation configuration and credentials
 outside this repository.
+
+Image builds run only for changes to image inputs and build infrastructure.
+A newer build-triggering push cancels an in-progress build on the same branch;
+documentation-only pushes do not cancel builds or prevent verified stream
+publication.
