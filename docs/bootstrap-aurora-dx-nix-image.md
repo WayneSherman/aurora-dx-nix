@@ -8,8 +8,12 @@ automatic OS update timers, and migrates local signature verification settings
 to the settings supplied by the signed OS image.
 
 This is an OS image helper, not the workstation configuration bootstrap.
-For workstation repository setup, use `ujust bootstrap-aurora-dx-nix-workstation`
-on the project image. This helper does not replace Secure Boot or native
+On the project image, run `ujust bootstrap-workstation-full` from a terminal
+in the active local KDE session as the primary workstation user. Use
+`ujust bootstrap-workstation-mise` instead to establish repository access and
+adopt the mise configuration without running component setup tasks. Run setup
+and native apply or update commands that install system Flatpaks from the active
+local KDE session. This helper does not replace Secure Boot or native
 `mise bootstrap` commands.
 
 ## Running the helper
