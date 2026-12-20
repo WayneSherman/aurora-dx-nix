@@ -110,8 +110,17 @@ sudo -H /usr/bin/python3 -I "$helper" switch-test
 
 Targets `ghcr.io/waynesherman/aurora-dx-nix-test:test` (private).
 
+For an initial switch from a booted non-project image, if no persistent
+suspension is saved, the helper asks `Suspend automatic OS updates and
+continue? [Y/n]`. Yes or Enter saves the original timer settings, stops and
+disables the timers before staging the image. No or EOF cancels normally
+without switching or changing the timers. A pre-existing saved suspension is
+checked without prompting; if its effective timer settings differ, rerun
+`disable-updates` as instructed. Normal switches from a booted project image
+retain temporary suspension behavior.
+
 Both commands validate the project signature verification configuration,
-temporarily suspend automatic OS updates, and use
+suspend automatic OS updates, and use
 `bootc switch --enforce-container-sigpolicy` to stage the requested image.
 After a successful switch, inspect `sudo bootc status --json`, confirm the
 intended staged image, and reboot when ready. After reboot, confirm the booted
@@ -202,6 +211,11 @@ fails. Private registry credentials are not modified.
 
 If no local trust files remain, the command validates the image-provided
 configuration without prompting. Retain the reported backup for recovery.
+After successful migration or validation-only completion with a saved
+suspension, it reports that automatic updates remain suspended and displays
+the `restore-updates` command. It does not restore updates automatically:
+validate the booted deployment and effective trust first, and keep them
+suspended when controlled testing requires it.
 
 ### Check image trust status
 
@@ -242,7 +256,7 @@ automatically migrate trust.
 
 For a complete transition, keep the standalone helper until the new image boots:
 
-1. Save and suspend automatic OS updates with `disable-updates`.
+1. Save and suspend automatic OS updates with `disable-updates`. The initial switch prompt is a fallback if this was omitted; use the explicit suspension before trust preparation.
 2. Run `install-trust` using the approved project public key.
 3. Run either `switch-main` or `switch-test`, inspect the staged image, and reboot.
 4. Select the installed helper, confirm the booted deployment and signature mode,
