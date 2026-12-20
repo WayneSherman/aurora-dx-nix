@@ -52,6 +52,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Record runner resources before cleanup
         continue-on-error: true
@@ -290,10 +291,27 @@ jobs:
           DIGEST: ${{ steps.push-image.outputs.digest }}
         run: |
           set -euo pipefail
-          head=$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)
+          # Compare the actual build inputs, not unrelated branch revisions.
+          # Keep these Git pathspecs aligned with on.push.paths above.
+          git fetch --no-tags origin "$GITHUB_REF"
+          head=$(git rev-parse FETCH_HEAD)
           if [[ "$head" != "$GITHUB_SHA" ]]; then
-            printf 'A newer branch revision exists; leaving :%s unchanged.\n' "$DEFAULT_TAG"
-            exit 0
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" "$head"; then
+              printf 'Build revision is not an ancestor of branch head; leaving :%s unchanged.\n' "$DEFAULT_TAG"
+              exit 0
+            fi
+            changed=$(git log --first-parent --format=%H "$GITHUB_SHA..$head" -- \
+              Containerfile Justfile ':(glob)**/*.just' image-template.env \
+              .containerignore .dockerignore build_files/ system_files/ keys/ cosign.pub \
+              .github/workflows/build.yml .github/scripts/check-private-ghcr.sh \
+              .github/scripts/retain-build-record.sh .github/scripts/measure-build.sh \
+              .github/scripts/compare-oci-manifests.jq .github/scripts/private-rpms.txt \
+              .github/actions/)
+            if [[ -n "$changed" ]]; then
+              printf 'A newer build-input revision exists; leaving :%s unchanged.\n' "$DEFAULT_TAG"
+              exit 0
+            fi
+            printf 'Only non-build revisions followed this build; promoting :%s.\n' "$DEFAULT_TAG"
           fi
           if [[ "$GITHUB_REF" == refs/heads/test-image ]]; then
             bash .github/scripts/check-private-ghcr.sh "$PUBLISH_IMAGE"
