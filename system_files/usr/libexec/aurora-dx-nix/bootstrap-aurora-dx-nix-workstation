@@ -28,8 +28,11 @@ warn_legacy_image_trust() {
         'To review and migrate, run:' \
         '  ujust migrate-image-trust' \
         'Migration is separate from workstation bootstrap and is never run automatically.' >&2
-    confirm 'Continue workstation bootstrap without migration?' ||
-        fail 'Exited before workstation configuration. Review OS image trust maintenance and rerun when ready.'
+    if ! confirm 'Continue workstation bootstrap without migration?'; then
+        printf '%s\n' 'Workstation bootstrap cancelled. No workstation configuration changes were made.' \
+            'Review OS image trust maintenance and rerun bootstrap when ready.'
+        exit 0
+    fi
 }
 
 mode=${1:-}
