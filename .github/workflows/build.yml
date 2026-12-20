@@ -31,7 +31,7 @@ env:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/test-image' }}
+  cancel-in-progress: true
 
 jobs:
   build_push:
