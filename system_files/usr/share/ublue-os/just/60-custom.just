@@ -23,7 +23,7 @@ remove-default-flatpaks:
     while IFS= read -r ref; do
         for id in "${excluded[@]}"; do
             case "$ref" in
-                app/"$id"/*|runtime/"$id"/*)
+                "$id"/*|app/"$id"/*|runtime/"$id"/*)
                     targets+=("$ref")
                     break
                     ;;
