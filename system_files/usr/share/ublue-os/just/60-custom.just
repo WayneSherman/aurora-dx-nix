@@ -1,7 +1,12 @@
-# Set up repository access and apply workstation configuration as the primary user.
+# Set up repository access and apply complete workstation configuration.
 [positional-arguments]
-bootstrap-aurora-dx-nix-workstation branch='main':
-    @/usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-workstation "$1"
+bootstrap-workstation-full branch='main':
+    @/usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-workstation full "$1"
+
+# Set up repository access and mise without running component setup tasks.
+[positional-arguments]
+bootstrap-workstation-mise branch='main':
+    @/usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-workstation mise "$1"
 
 # Explicitly validate and remove redundant local project image trust overrides.
 migrate-image-trust:
