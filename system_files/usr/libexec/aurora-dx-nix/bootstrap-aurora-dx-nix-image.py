@@ -56,13 +56,11 @@ def run(*args, capture=False, check=True):
     return subprocess.run(args, check=check, text=True, errors="replace", capture_output=capture)
 
 
-def confirm(message, *, default_yes=False):
-    # EOF cancels; Enter accepts only when explicitly configured as the default.
-    notice(f"{message} {'[Y/n]' if default_yes else '[y/N]'}")
+def confirm(message):
+    # Accept only y or yes followed by Enter; empty input or EOF cancels.
+    notice(f"{message} [y/N]")
     answer = sys.stdin.readline()
-    return answer.endswith("\n") and (
-        answer.strip().lower() in ("y", "yes") or (default_yes and not answer.strip())
-    )
+    return answer.endswith("\n") and answer.strip().lower() in ("y", "yes")
 
 
 def metadata(path, *, directory=False):
@@ -686,14 +684,17 @@ def private_access(image):
     if auth == AUTH_FILES[0]:
         raise Error(f"Private GHCR authorization failed. Resolve the credential source at {auth} first.")
     notice("GHCR authorization is required for the private project image.")
-    if not sys.stdin.isatty() or not confirm(f"Log in interactively and save authorization to {AUTH_FILE}?", default_yes=True):
-        raise Error("Image switch cancelled before GHCR login.")
+    if not sys.stdin.isatty():
+        raise Error("Interactive GHCR login requires a terminal. Run the image switch interactively.")
 
     metadata(AUTH_FILE.parent, directory=True)
     if not AUTH_FILE.parent.is_dir():
         run("install", "-d", "-m", "0755", AUTH_FILE.parent)
     if not present(AUTH_FILE):
         atomic_write(AUTH_FILE, b'{"auths":{}}\n')
+    notice(f"Starting interactive GHCR login. Authorization will be saved to {AUTH_FILE}.")
+    notice("At the Password: prompt, enter the approved GitHub personal access token (classic)")
+    notice("for WayneSherman with only the read:packages scope, not the GitHub account password.")
     run("podman", "login", "--tls-verify=true", "--authfile", AUTH_FILE,
         "--username", "WayneSherman", "ghcr.io")
     run("chown", "root:root", AUTH_FILE)
