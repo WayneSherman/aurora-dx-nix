@@ -33,10 +33,10 @@ in your home directory. Select the retained standalone helper:
 helper="$HOME/bootstrap-aurora-dx-nix-image.py"
 ```
 
-If the full transition requires suspending automatic updates before installing
-trust, obtain the same two reviewed files separately in your home directory,
-verify the key as shown in the README, and make the helper executable before
-running `disable-updates`.
+The README snippet includes `disable-updates` before `install-trust` for the
+complete initial transition. If using the subcommands separately, establish that
+persistent suspension before trust preparation and restore the saved settings
+only after validating the booted image and effective trust.
 
 Use only the trusted owner-controlled repository. Do not proceed if a download
 fails. The `main` download requires the helper to have been integrated there;
