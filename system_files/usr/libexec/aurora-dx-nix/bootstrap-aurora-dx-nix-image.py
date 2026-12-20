@@ -56,11 +56,13 @@ def run(*args, capture=False, check=True):
     return subprocess.run(args, check=check, text=True, errors="replace", capture_output=capture)
 
 
-def confirm(message):
-    # Accept only y or yes followed by Enter; empty input or EOF cancels.
-    notice(f"{message} [y/N]")
+def confirm(message, *, default_yes=False):
+    # EOF cancels; Enter accepts only when explicitly configured as the default.
+    notice(f"{message} {'[Y/n]' if default_yes else '[y/N]'}")
     answer = sys.stdin.readline()
-    return answer.endswith("\n") and answer.strip().lower() in ("y", "yes")
+    return answer.endswith("\n") and (
+        answer.strip().lower() in ("y", "yes") or (default_yes and not answer.strip())
+    )
 
 
 def metadata(path, *, directory=False):
@@ -684,7 +686,7 @@ def private_access(image):
     if auth == AUTH_FILES[0]:
         raise Error(f"Private GHCR authorization failed. Resolve the credential source at {auth} first.")
     notice("GHCR authorization is required for the private project image.")
-    if not sys.stdin.isatty() or not confirm(f"Log in interactively and save authorization to {AUTH_FILE}?"):
+    if not sys.stdin.isatty() or not confirm(f"Log in interactively and save authorization to {AUTH_FILE}?", default_yes=True):
         raise Error("Image switch cancelled before GHCR login.")
 
     metadata(AUTH_FILE.parent, directory=True)
