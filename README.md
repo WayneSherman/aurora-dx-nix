@@ -15,6 +15,47 @@ digests with a bootc signature policy and obtain approval before deploying
 candidate images or enabling operational updates. Secure Boot has its own
 verification path.
 
+## Bootstrap initial image trust
+
+On stock Aurora or Aurora-DX, install the project's signature verification
+configuration before switching to a project image. Skip this step if the
+installed OS image already supplies the project's trust configuration.
+Run during a maintenance window with SELinux enforcing and no update running.
+
+The following commands download the helper and public key from the project's
+owner-controlled `main` branch over HTTPS and verify the public key's SHA-256
+checksum before installing trust. Run only code from the trusted repository.
+
+```bash
+(
+  set -e
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  cd "$work"
+  base=https://raw.githubusercontent.com/WayneSherman/aurora-dx-nix/main
+  helper=bootstrap-aurora-dx-nix-image.py
+  curl -fsSL "$base/system_files/usr/libexec/aurora-dx-nix/$helper" -o "$helper"
+  curl -fsSL "$base/cosign.pub" -o cosign.pub
+  echo '82821fabf0ae6b3e21ede45e0bdf5ebd80c60d666c0fb0bb41a5f990efc329ed  cosign.pub' | sha256sum -c -
+  sudo -H /usr/bin/python3 -I "$helper" install-trust "$PWD/cosign.pub"
+)
+```
+
+This installs signature verification for both project image repositories; it
+does not switch images. The temporary downloads are removed when the command
+finishes.
+
+## Image bootstrap helper
+
+The image includes `bootstrap-aurora-dx-nix-image.py` under
+`/usr/libexec/aurora-dx-nix/`. Run it with `--help` for image trust, switching,
+and automatic OS update commands. `ujust migrate-image-trust` starts the
+explicit migration to image-managed signature verification.
+See the [image bootstrap helper guide](docs/bootstrap-aurora-dx-nix-image.md)
+for all subcommands, image switching, update controls, and migration.
+For the complete initial OS and workstation setup, see the
+[bootstrap guide (private design repository)](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/operations/bootstrap.md).
+
 Use `just check` and `just lint` for source review. Deploy and verify approved
 candidate digests on the dedicated snapshot VM using known-good vm snapshots.
 Keep the trusted development VM

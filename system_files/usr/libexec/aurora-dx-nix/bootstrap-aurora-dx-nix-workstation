@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 
 fail() {
-    printf 'workstation-bootstrap: %s\n' "$*" >&2
+    printf 'bootstrap-aurora-dx-nix-workstation: %s\n' "$*" >&2
     exit 1
 }
 
@@ -16,7 +16,7 @@ confirm() {
 # The image trust utility owns detection; bootstrap owns user interaction.
 warn_legacy_image_trust() {
     local status
-    if /usr/libexec/aurora-dx-nix/prepare-project-image-trust.sh --check; then
+    if /usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-image.py check-trust --quiet; then
         return 0
     else
         status=$?
@@ -31,6 +31,10 @@ warn_legacy_image_trust() {
     confirm 'Continue workstation bootstrap without migration?' ||
         fail 'Exited before workstation configuration. Review OS image trust maintenance and rerun when ready.'
 }
+
+mode=${1:-}
+[[ $mode == full || $mode == mise ]] || fail 'Specify full or mise bootstrap mode.'
+(( $# <= 2 )) || fail 'Expected a mode and optional branch.'
 
 [[ $EUID == 1000 ]] || fail 'Run as the primary workstation user (UID 1000).'
 [[ -t 0 && -t 1 ]] || fail 'Run from an interactive terminal.'
@@ -57,7 +61,7 @@ checkout="$config_home/mise"
 for cmd in git ssh ssh-keygen xdg-open; do
     command -v "$cmd" >/dev/null || fail "Missing prerequisite $cmd."
 done
-branch=${1:-main}
+branch=${2:-main}
 [[ $branch == main || $branch == test/* ]] ||
     fail 'Use main or an authorized test/ branch.'
 git check-ref-format "refs/heads/$branch" >/dev/null ||
@@ -142,7 +146,7 @@ effective=$(ssh -G "$alias_name") || fail 'Unable to read the effective SSH conf
 if ! check_ssh_config <<<"$effective"; then
     grep -Fxq "hostname $alias_name" <<<"$effective" ||
         fail "Review the existing SSH settings for $alias_name."
-    candidate=$(mktemp "$ssh_dir/.workstation-bootstrap.XXXXXX")
+    candidate=$(mktemp "$ssh_dir/.bootstrap-aurora-dx-nix-workstation.XXXXXX")
     trap 'rm -f -- "$candidate"' EXIT
     if [[ -f $ssh_config ]]; then
         cp --preserve=mode -- "$ssh_config" "$candidate"
@@ -225,24 +229,41 @@ if $adopted; then
     printf 'Existing mise configuration at %s; left unchanged.\n' "$checkout"
     printf 'Review the repository and local configuration before using native mise commands.\n'
     printf 'Use mise bootstrap status, mise bootstrap, or mise bootstrap --update as appropriate.\n'
+    printf 'For individual components, use mise run setup:flatpaks, setup:ubuntu, or setup:nix.\n'
     exit 0
 fi
 
 help=$("$mise" bootstrap --help) || fail 'The installed Homebrew mise lacks bootstrap support.'
 [[ $help == *--adopt* && $help == *--update* && $help == *status* && $help == *--dry-run* ]] ||
     fail 'Update mise with Aurora Homebrew before adopting the workstation configuration.'
-last_applied=$("$mise" bootstrap status --last-applied --json) ||
-    fail 'The installed Homebrew mise cannot report completed bootstrap runs.'
-
-printf 'Mise will adopt %s into %s and apply it immediately.\n' "$branch" "$checkout"
-confirm 'Apply this configuration now?' || fail 'Cancelled before adoption.'
-if ! "$mise" bootstrap --adopt "$origin?ref=$branch"; then
-    fail 'Adoption or application failed. Review the output. If the checkout was created, resolve the failure and resume with mise bootstrap.'
+adopt_args=(--adopt "$origin?ref=$branch")
+if [[ $mode == mise ]]; then
+    [[ $help == *--skip* ]] ||
+        fail 'Update mise with Aurora Homebrew for bootstrap --skip task support.'
+    adopt_args+=(--skip task)
+    printf 'Mise will adopt %s into %s without running component setup tasks.\n' "$branch" "$checkout"
+    printf 'Other native declarative bootstrap resources and hooks may still apply.\n'
+    confirm 'Adopt this configuration and skip the bootstrap task?' || fail 'Cancelled before adoption.'
+else
+    last_applied=$("$mise" bootstrap status --last-applied --json) ||
+        fail 'The installed Homebrew mise cannot report completed bootstrap runs.'
+    printf 'Mise will adopt %s into %s and apply it immediately.\n' "$branch" "$checkout"
+    confirm 'Apply this configuration now?' || fail 'Cancelled before adoption.'
+fi
+if ! "$mise" bootstrap "${adopt_args[@]}"; then
+    fail 'Adoption or application failed. Review the output. If the checkout was created, resolve the failure and resume with mise bootstrap or the desired setup task.'
 fi
 [[ $(git -C "$checkout" remote get-url origin) == "$origin" &&
     $(git -C "$checkout" symbolic-ref --quiet --short HEAD) == "$branch" ]] ||
     fail 'Review the adopted repository origin and branch.'
-result=$("$mise" bootstrap status --last-applied --json)
-[[ $result != null && $result != "$last_applied" ]] ||
-    fail 'The checkout was adopted, but mise did not record a completed apply. Review the output before resuming.'
-printf 'Applied %s at %s with %s.\n' "$branch" "$(git -C "$checkout" rev-parse HEAD)" "$("$mise" --version)"
+if [[ $mode == mise ]]; then
+    printf 'Adopted %s at %s with %s; component setup tasks were skipped.\n' \
+        "$branch" "$(git -C "$checkout" rev-parse HEAD)" "$("$mise" --version)"
+    printf 'Run mise run setup:flatpaks, mise run setup:ubuntu, or mise run setup:nix for individual components.\n'
+    printf 'Run mise bootstrap to apply the complete workstation configuration.\n'
+else
+    result=$("$mise" bootstrap status --last-applied --json)
+    [[ $result != null && $result != "$last_applied" ]] ||
+        fail 'The checkout was adopted, but mise did not record a completed apply. Review the output before resuming.'
+    printf 'Applied %s at %s with %s.\n' "$branch" "$(git -C "$checkout" rev-parse HEAD)" "$("$mise" --version)"
+fi
