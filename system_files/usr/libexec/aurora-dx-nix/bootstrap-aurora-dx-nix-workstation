@@ -40,6 +40,14 @@ mode=${1:-}
 [[ -t 0 && -t 1 ]] || fail 'Run from an interactive terminal.'
 [[ $HOME == /* && -d $HOME && -O $HOME && -w $HOME ]] ||
     fail 'A writable home directory owned by the primary user is required.'
+printf '\nAurora-DX workstation bootstrap (%s)\n' "$mode"
+printf '%s\n' 'Configure dedicated GitHub repository access and install mise if needed.'
+if [[ $mode == full ]]; then
+    printf '%s\n' 'For a new configuration, download and apply Flatpaks, Ubuntu applications and Nix utilities after confirmation.'
+else
+    printf '%s\n' 'For a new configuration, download it without running component setup tasks.'
+fi
+printf '%s\n' 'Existing nonempty configuration is preserved.'
 warn_legacy_image_trust
 exec {lock_fd}<"$HOME"
 flock -n "$lock_fd" || fail 'Another workstation bootstrap is running.'
@@ -109,6 +117,7 @@ fi
     fail 'Git rewrites the workstation repository URL.'
 [[ -z $(git config --get core.sshCommand) ]] || fail 'Git has a custom SSH command.'
 
+printf '\nConfiguring GitHub repository access...\n'
 mkdir -p -- "$ssh_dir"
 [[ ! -L $ssh_dir && -O $ssh_dir && $(stat -c '%a' -- "$ssh_dir") == 700 ]] ||
     fail "Review $ssh_dir. It must be a user-owned directory with mode 0700."
@@ -180,7 +189,11 @@ check_ssh_config <<<"$effective" || fail "Effective SSH configuration conflicts 
     fail 'Review the existing workstation SSH identity files.'
 host=$(hostname)
 if [[ ! -e $key && ! -e $key.pub ]]; then
-    ssh-keygen -q -t ed25519 -C "$host" -f "$key"
+    printf '%s\n' 'Creating a dedicated Ed25519 deploy key for configuration downloads and future updates.'
+    printf 'Generating without a passphrase for unattended repository access: %s\n' "$key"
+    ssh-keygen -q -t ed25519 -C "$host" -f "$key" -N ""
+else
+    printf 'Using existing workstation deploy key: %s\n' "$key"
 fi
 [[ -f $key && -O $key && -f $key.pub && -O $key.pub &&
     $(stat -c '%a' -- "$key") == 600 ]] || fail 'Review the existing workstation SSH key pair.'
@@ -194,8 +207,9 @@ read -r _ public_hash _ <<<"$public_fingerprint"
     fail 'The existing workstation key files must be a matching Ed25519 pair.'
 
 remote_ref="refs/heads/$branch"
+printf 'Verifying GitHub repository read access...\n'
 if probe=$(LC_ALL=C git ls-remote --exit-code "$origin" "$remote_ref" 2>&1); then
-    printf 'Read access confirmed for %s.\n' "$branch"
+    printf 'GitHub repository read access confirmed for %s.\n' "$branch"
 else
     status=$?
     [[ $status != 2 ]] || fail "Branch $branch does not exist in the workstation repository."
@@ -203,15 +217,22 @@ else
         printf '%s\n' "$probe" >&2
         fail 'Workstation repository access failed. Check GitHub host verification and connectivity.'
     fi
-    printf 'Register this public key as deploy key "%s". Leave Allow write access unchecked.\n' "$host"
+    printf '\n%s\n' 'GitHub deploy key registration required.' \
+        'The private workstation repository requires a registered key for configuration downloads and updates.' \
+        'The Deploy keys page will open in your default browser. Sign in to GitHub if prompted.' \
+        '1. Click Add deploy key.'
+    printf '2. Enter the title: %s\n' "$host"
+    printf '%s\n' '3. Paste the public key shown below.' \
+        '4. Leave Allow write access unchecked.' '5. Click Add key.' '' 'Public key:'
     cat -- "$key.pub"
     printf '%s\n' "$deploy_keys_url"
     if ! xdg-open "$deploy_keys_url" >/dev/null 2>&1; then
         printf 'Open the URL above in your browser.\n'
     fi
     confirm 'Has the read-only deploy key been registered?' || fail 'Cancelled before adoption.'
+    printf 'Verifying GitHub repository read access...\n'
     if LC_ALL=C git ls-remote --exit-code "$origin" "$remote_ref" >/dev/null; then
-        printf 'Read access confirmed for %s.\n' "$branch"
+        printf 'GitHub repository read access confirmed for %s.\n' "$branch"
     else
         status=$?
         [[ $status != 2 ]] || fail "Branch $branch does not exist in the workstation repository."
@@ -223,7 +244,12 @@ found_mise=$(command -v mise || :)
 [[ -z $found_mise || $(realpath -- "$found_mise") == "$(realpath -- "$mise")" ]] ||
     fail "Resolve the conflicting mise binary at $found_mise."
 if [[ ! -x $mise ]]; then
-    "$brew" install mise
+    printf '\n%s\n' 'Installing mise to manage workstation configuration, application setup and future updates.' \
+        'Homebrew will install mise and its required dependencies.'
+    NONINTERACTIVE=1 HOMEBREW_NO_ASK=1 "$brew" install mise
+    printf 'Mise installation completed: %s\n' "$("$mise" --version)"
+else
+    printf 'Mise is already installed: %s\n' "$("$mise" --version)"
 fi
 if $adopted; then
     printf 'Existing mise configuration at %s; left unchanged.\n' "$checkout"
@@ -241,15 +267,19 @@ if [[ $mode == mise ]]; then
     [[ $help == *--skip* ]] ||
         fail 'Update mise with Aurora Homebrew for bootstrap --skip task support.'
     adopt_args+=(--skip task)
-    printf 'Mise will adopt %s into %s without running component setup tasks.\n' "$branch" "$checkout"
+    printf '\nDownloading workstation configuration from %s, branch %s, into %s.\n' "$repository" "$branch" "$checkout"
+    printf '%s\n' 'Component setup tasks will be skipped and can be run individually later.'
     printf 'Other native declarative bootstrap resources and hooks may still apply.\n'
     confirm 'Adopt this configuration and skip the bootstrap task?' || fail 'Cancelled before adoption.'
 else
     last_applied=$("$mise" bootstrap status --last-applied --json) ||
         fail 'The installed Homebrew mise cannot report completed bootstrap runs.'
-    printf 'Mise will adopt %s into %s and apply it immediately.\n' "$branch" "$checkout"
+    printf '\nMise will download configuration from %s, branch %s, into %s.\n' "$repository" "$branch" "$checkout"
+    printf '%s\n' 'It will then install Flatpak applications, set up the Ubuntu application environment and configure Nix utilities.' \
+        'Some operations require administrator authorization or additional user interaction.'
     confirm 'Apply this configuration now?' || fail 'Cancelled before adoption.'
 fi
+printf '\nStarting workstation configuration (%s mode)...\n' "$mode"
 if ! "$mise" bootstrap "${adopt_args[@]}"; then
     fail 'Adoption or application failed. Review the output. If the checkout was created, resolve the failure and resume with mise bootstrap or the desired setup task.'
 fi
@@ -266,4 +296,14 @@ else
     [[ $result != null && $result != "$last_applied" ]] ||
         fail 'The checkout was adopted, but mise did not record a completed apply. Review the output before resuming.'
     printf 'Applied %s at %s with %s.\n' "$branch" "$(git -C "$checkout" rev-parse HEAD)" "$("$mise" --version)"
+    printf '\n%s\n' 'Workstation configuration application completed.' 'Future updates: mise bootstrap --update'
+    # The workstation aggregate task reports component results and optional setup.
+    case " $(id -Gn) " in
+        *" nix-users "*) ;;
+        *)
+            case " $(id -Gn "$(id -un)") " in
+                *" nix-users "*) printf '%s\n' 'Reboot before opening the Nix utilities shell from KDE.' ;;
+            esac
+            ;;
+    esac
 fi

@@ -29,21 +29,30 @@ checksum before installing trust. Run only code from the trusted repository.
 ```bash
 (
   set -e
-  work=$(mktemp -d)
-  trap 'rm -rf -- "$work"' EXIT
-  cd "$work"
+  cd "$HOME"
   base=https://raw.githubusercontent.com/WayneSherman/aurora-dx-nix/main
   helper=bootstrap-aurora-dx-nix-image.py
   curl -fsSL "$base/system_files/usr/libexec/aurora-dx-nix/$helper" -o "$helper"
   curl -fsSL "$base/cosign.pub" -o cosign.pub
   echo '82821fabf0ae6b3e21ede45e0bdf5ebd80c60d666c0fb0bb41a5f990efc329ed  cosign.pub' | sha256sum -c -
-  sudo -H /usr/bin/python3 -I "$helper" install-trust "$PWD/cosign.pub"
+  chmod 700 "$helper"
+  sudo -H "$HOME/$helper" install-trust "$HOME/cosign.pub"
 )
 ```
 
 This installs signature verification for both project image repositories; it
-does not switch images. The temporary downloads are removed when the command
-finishes.
+does not switch images. The executable helper and verified public key remain
+in your home directory (`~/bootstrap-aurora-dx-nix-image.py` and `~/cosign.pub`).
+The downloads overwrite existing copies of these files; run the snippet as your normal
+desktop user, not as root. After installing trust, use the retained helper to
+switch to the appropriate owner-approved image, for example:
+
+```bash
+sudo -H ~/bootstrap-aurora-dx-nix-image.py switch-test
+```
+
+Use `switch-main` for the public image instead. Follow the image bootstrap
+helper guide below for authorization, deployment verification and update controls.
 
 ## Image bootstrap helper
 

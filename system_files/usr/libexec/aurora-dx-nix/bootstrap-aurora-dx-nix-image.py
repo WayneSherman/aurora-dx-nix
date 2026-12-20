@@ -684,14 +684,19 @@ def private_access(image):
     if auth == AUTH_FILES[0]:
         raise Error(f"Private GHCR authorization failed. Resolve the credential source at {auth} first.")
     notice("GHCR authorization is required for the private project image.")
-    if not sys.stdin.isatty() or not confirm(f"Log in interactively and save authorization to {AUTH_FILE}?"):
-        raise Error("Image switch cancelled before GHCR login.")
+    if not sys.stdin.isatty():
+        raise Error("Interactive GHCR login requires a terminal. Run the image switch interactively.")
 
     metadata(AUTH_FILE.parent, directory=True)
     if not AUTH_FILE.parent.is_dir():
         run("install", "-d", "-m", "0755", AUTH_FILE.parent)
     if not present(AUTH_FILE):
         atomic_write(AUTH_FILE, b'{"auths":{}}\n')
+    notice(f"Starting interactive GHCR login. Authorization will be saved to {AUTH_FILE}.")
+    notice("At the Password: prompt, enter the approved GitHub personal access token (classic)")
+    notice("for WayneSherman with only the read:packages scope, not the GitHub account password.")
+    notice("This token is for accessing the private bootc image in the GitHub Container Registry")
+    notice("(GHCR), not for accessing the workstation Git repository.")
     run("podman", "login", "--tls-verify=true", "--authfile", AUTH_FILE,
         "--username", "WayneSherman", "ghcr.io")
     run("chown", "root:root", AUTH_FILE)
