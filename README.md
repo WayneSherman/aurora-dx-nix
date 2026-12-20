@@ -24,7 +24,9 @@ Run during a maintenance window with SELinux enforcing and no update running.
 
 The following commands download the helper and public key from the project's
 owner-controlled `main` branch over HTTPS and verify the public key's SHA-256
-checksum before installing trust. Run only code from the trusted repository.
+checksum before persistently suspending automatic OS updates and installing
+trust. Run only code from the trusted repository. For authorized development,
+substitute the reviewed candidate revision for `main`.
 
 ```bash
 (
@@ -36,12 +38,14 @@ checksum before installing trust. Run only code from the trusted repository.
   curl -fsSL "$base/cosign.pub" -o cosign.pub
   echo '82821fabf0ae6b3e21ede45e0bdf5ebd80c60d666c0fb0bb41a5f990efc329ed  cosign.pub' | sha256sum -c -
   chmod 700 "$helper"
+  sudo -H "$HOME/$helper" disable-updates
   sudo -H "$HOME/$helper" install-trust "$HOME/cosign.pub"
 )
 ```
 
 This installs signature verification for both project image repositories; it
-does not switch images. The executable helper and verified public key remain
+does not switch images. Automatic OS updates remain suspended across the
+initial switch, reboot and trust migration. The executable helper and verified public key remain
 in your home directory (`~/bootstrap-aurora-dx-nix-image.py` and `~/cosign.pub`).
 The downloads overwrite existing copies of these files; run the snippet as your normal
 desktop user, not as root. After installing trust, use the retained helper to
@@ -52,7 +56,10 @@ sudo -H ~/bootstrap-aurora-dx-nix-image.py switch-test
 ```
 
 Use `switch-main` for the public image instead. Follow the image bootstrap
-helper guide below for authorization, deployment verification and update controls.
+helper guide below for authorization, deployment verification, rechecking
+suspension after reboot, and trust migration. After successful verification,
+run `restore-updates` as described in the guide if normal updates should resume.
+If preparation fails, resolve the failure before proceeding or restoring updates.
 
 ## Image bootstrap helper
 
