@@ -1,32 +1,37 @@
 # Aurora-DX Nix OS image
 
-Custom bootc OCI image based on Universal Blue Aurora-DX stable (Linux amd64).
-The [Nix integration](docs/nix-integration.md) describes native Fedora Nix,
-persistent storage, daemon access, and recovery.
-[Flatpak defaults](docs/flatpak-defaults.md) covers image provisioning and verification.
+Aurora-DX Nix is a customized Linux desktop image based on Universal Blue
+Aurora-DX stable for x86-64 systems. It uses bootc for OS installation,
+updates, and rollback.
 
-- Registry image `ghcr.io/waynesherman/aurora-dx-nix`
-- Base digest pinned in `Containerfile` and verified against `keys/ublue-os.pub`
-- Existing GitHub Actions publication uses the native Justfile, Podman, rechunking,
-  and Cosign from `main`. The public verification key is `cosign.pub`.
+It adds:
 
-The published initial baseline predates Nix integration. Use immutable signed
-digests with a bootc signature policy and obtain approval before deploying
-candidate images or enabling operational updates. Secure Boot has its own
-verification path.
+- Native Fedora Nix and Nix daemon integration with persistent storage.
+- Project-specific signed OS image verification.
+- A reduced set of inherited Aurora Flatpak defaults, while retaining normal
+  Flatpak installation and updates.
+- Helpers for initial image setup and workstation configuration.
+
+The normal public image stream is
+`ghcr.io/waynesherman/aurora-dx-nix:latest`. Use an image approved for your
+intended use. The private image is available only to authorized users.
 
 ## Bootstrap initial image trust
 
-On stock Aurora or Aurora-DX, install the project's signature verification
-configuration before switching to a project image. Skip this step if the
-installed OS image already supplies the project's trust configuration.
-Run during a maintenance window with SELinux enforcing and no update running.
+Start with an installed stock Aurora or Aurora-DX system and sign in to KDE as
+the primary desktop user. Keep Secure Boot enabled, SELinux enforcing, and
+backups and recovery credentials available. Allow any running OS update to
+finish before proceeding.
 
-The following commands download the helper and public key from the project's
-owner-controlled `main` branch over HTTPS and verify the public key's SHA-256
-checksum before persistently suspending automatic OS updates and installing
-trust. Run only code from the trusted repository. For authorized development,
-substitute the reviewed candidate revision for `main`.
+The following commands download the image helper and approved public key from
+the owner-controlled repository, verify the key's SHA-256 checksum, suspend
+automatic OS updates, and install initial signature verification. Run the block
+as your regular desktop user, not as root.
+
+If the installed OS already provides the project's signature verification
+configuration, follow the [OS deployment and maintenance guide](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/operations/os-deployment-and-maintenance.md)
+instead of reinstalling image trust or following the initial switch procedure
+below.
 
 ```bash
 (
@@ -43,54 +48,79 @@ substitute the reviewed candidate revision for `main`.
 )
 ```
 
-This installs signature verification for both project image repositories; it
-does not switch images. Automatic OS updates remain suspended across the
-initial switch, reboot and trust migration. The executable helper and verified public key remain
-in your home directory (`~/bootstrap-aurora-dx-nix-image.py` and `~/cosign.pub`).
-The downloads overwrite existing copies of these files; run the snippet as your normal
-desktop user, not as root. After installing trust, use the retained helper to
-switch to the appropriate owner-approved image, for example:
+The helper and public key remain in your home directory. The downloads
+overwrite any existing copies. Stop and resolve any failure before switching
+images. Keep automatic OS updates suspended until the new image and effective
+signature verification have been validated.
+
+## Switch the OS image
+
+For the public image (normal workstation):
+
+```bash
+sudo -H ~/bootstrap-aurora-dx-nix-image.py switch-main
+```
+
+For the private image, only when authorized:
 
 ```bash
 sudo -H ~/bootstrap-aurora-dx-nix-image.py switch-test
 ```
 
-Use `switch-main` for the public image instead. Follow the image bootstrap
-helper guide below for authorization, deployment verification, rechecking
-suspension after reboot, and trust migration. After successful verification,
-run `restore-updates` as described in the guide if normal updates should resume.
-If preparation fails, resolve the failure before proceeding or restoring updates.
+If private registry authentication is required, enter the approved GitHub
+classic token with only `read:packages` at the Podman password prompt, not your
+GitHub account password. Do not put the token on the command line.
 
-## Image bootstrap helper
+These commands follow the public `:latest` or private `:test` stream and stage
+the selected signed image with persistent container signature enforcement.
+If prompted to suspend automatic updates, approve the suspension; declining
+cancels the switch. Before rebooting, inspect the staged deployment with
+`sudo bootc status --json` and confirm the intended repository and
+`containerPolicy` signature mode.
 
-The image includes `bootstrap-aurora-dx-nix-image.py` under
-`/usr/libexec/aurora-dx-nix/`. Run it with `--help` for image trust, switching,
-and automatic OS update commands. `ujust migrate-image-trust` starts the
-explicit migration to image-managed signature verification.
-See the [image bootstrap helper guide](docs/bootstrap-aurora-dx-nix-image.md)
-for all subcommands, image switching, update controls, and migration.
-For the complete initial OS and workstation setup, see the
-[bootstrap guide (private design repository)](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/operations/bootstrap.md).
+Follow the [image bootstrap helper guide](docs/bootstrap-aurora-dx-nix-image.md)
+for reboot, rechecking update suspension, migrating to image-managed signature
+verification (`ujust migrate-image-trust`), and restoring saved update settings
+(`restore-updates`) after successful validation. Do not resume automatic
+updates until trust is verified.
+
+The project image includes the helper at
+`/usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-image.py`. Run it with
+`--help` to see the available commands.
 
 ## Remove inherited Aurora Flatpaks
 
-After switching from stock Aurora or Aurora-DX, optionally run from a local KDE terminal:
+After switching from stock Aurora or Aurora-DX, optionally run from a terminal
+in the local KDE session:
 
 ```bash
 ujust remove-default-flatpaks
 ```
 
-Review the preview and confirm to remove excluded system-wide Flatpaks. User-scope
-installations, unrelated Flatpaks, and application data are preserved. See
-[Flatpak defaults](docs/flatpak-defaults.md) for details.
+Review the preview and confirm only if desired. User-scope installations,
+unrelated Flatpaks, and application data are preserved.
 
-Use `just check` and `just lint` for source review. Deploy and verify approved
-candidate digests on the dedicated snapshot VM using known-good vm snapshots.
-Keep the trusted development VM
-on stock Aurora-DX and personal workstation configuration and credentials
-outside this repository.
+## Complete workstation setup
 
-Image builds run only for changes to image inputs and build infrastructure.
-A newer build-triggering push cancels an in-progress build on the same branch;
-documentation-only pushes do not cancel builds or prevent verified stream
-publication.
+For users authorized to access the private workstation configuration
+repository, the [complete bootstrap guide](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/operations/bootstrap.md)
+covers the full procedure, including repository access, Flatpak applications,
+Ubuntu support applications, and the Nix utilities environment.
+
+## Routine updates
+
+| Operation | Command |
+| --- | --- |
+| Normal OS and application updates | `ujust update` |
+| OS-only update | `sudo bootc upgrade` |
+
+Reboot when an OS update is staged. Routine OS updates follow the selected
+signed image stream with signature verification enforced; no manually
+maintained image digest pin is required.
+
+## Additional documentation
+
+- [Image bootstrap helper](docs/bootstrap-aurora-dx-nix-image.md) — image trust, switching, update controls, migration, and recovery.
+- [Nix integration](docs/nix-integration.md) — Nix daemon access, persistent storage, and recovery.
+- [Flatpak defaults](docs/flatpak-defaults.md) — included and excluded defaults, and optional cleanup.
+- [Workstation bootstrap and maintenance](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/operations/bootstrap.md) — complete setup for authorized workstation repository users.
