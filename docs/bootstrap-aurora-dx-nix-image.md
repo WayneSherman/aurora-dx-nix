@@ -39,10 +39,8 @@ persistent suspension before trust preparation and restore the saved settings
 only after validating the booted image and effective trust.
 
 Use only the trusted owner-controlled repository. Do not proceed if a download
-fails. The `main` download requires the helper to have been integrated there;
-for authorized development, obtain the reviewed candidate instead. The helper
-checks the public key against the approved SHA-256 checksum during
-`install-trust`; see the README for the separate checksum verification.
+fails. The helper checks the public key against the approved SHA-256 checksum
+during `install-trust`; see the README for the separate checksum verification.
 
 The examples below use the selected path in `$helper`. Set it again after a
 reboot or when opening a new terminal. Python 3 and the native Aurora system
