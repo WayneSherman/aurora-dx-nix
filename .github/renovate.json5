@@ -14,7 +14,7 @@
   "dependencyDashboard": {
     "enabled": false
   },
-  "rebaseWhen": "never",
+  "rebaseWhen": "behind-base-branch",
   "nix": {
     "enabled": false,
     "lockFileMaintenance": {
