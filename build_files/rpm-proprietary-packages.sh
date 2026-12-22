@@ -46,7 +46,7 @@ verified_rpm() {
 
 declare -A verified_versions
 bcompare_version=5.2.8-33052
-zoom_version=7.2.5.6661-1
+zoom_version=7.3.0.7663-1
 
 verified_rpm google-chrome-stable \
     https://dl.google.com/linux/direct/google-chrome-stable_current_x86_64.rpm \
