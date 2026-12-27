@@ -41,3 +41,9 @@ Implement each outstanding task, validate the changes, and commit them to the ex
 - Reuse build scripts, Just recipes, CI, and component checks. Run applicable `just check`, `just lint`, shell syntax, dependency, `tests/nix/`, and `tests/signing/` checks.
 - Keep test-only changes in `test-image`. Publish signed candidates only to private `ghcr.io/waynesherman/aurora-dx-nix-test`; publish approved `main` builds to public `ghcr.io/waynesherman/aurora-dx-nix`. Keep sensitive information out of public commits and images.
 - Record the source revision, CI run, base and signed output image digests. Independently verify the signed immutable candidate before deployment; confirm the booted digest and signature policy. Test changed and relevant existing functionality. Verify the public OS image separately and perform applicable physical acceptance tests before operational release.
+
+
+## Markdown authoring and rendering
+
+- Format literal filesystem paths, filenames, commands and other path patterns as inline code. This is especially important for placeholders such as `<username>`: GitHub Flavored Markdown can interpret angle-bracket text as an HTML tag and omit it from the rendered output. Do not leave literal angle-bracket placeholders in ordinary text, bold spans or table cells. Inline code is preferred; when emphasis is necessary outside a code span, encode the brackets as `&lt;` and `&gt;`.
+- Before committing Markdown changes, inspect the rendered result using GitHub-compatible Markdown, including tables and paths containing placeholders. Confirm that literal characters and formatting survive rendering; do not rely only on the raw Markdown source.
