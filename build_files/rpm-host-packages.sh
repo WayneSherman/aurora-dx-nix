@@ -14,6 +14,9 @@ packages=(
     git-gui
     mpv
     remmina
+    remmina-plugins-rdp
+    remmina-plugins-vnc
+    remmina-plugins-spice
     remmina-plugins-x2go
     remmina-plugins-secret
     Zim
