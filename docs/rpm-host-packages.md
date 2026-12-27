@@ -4,6 +4,8 @@
 
 On the Fedora 45 Aurora-DX base inspected on 2026-12-11, `fedora` and `updates` use Fedora's HTTPS MirrorManager metalinks. `updates-archive` uses Fedora's HTTPS archive. DNF reported `pkg_gpgcheck=1` and `repo_gpgcheck=0` for all three. Forcing metadata signature checking in a disposable container failed for each repository because its `repomd.xml.asc` returned HTTP 404. The mirror metalinks supply metadata hashes, and downloaded RPMs still require Fedora package signatures. The build fails if a selected repository is unavailable. Repeat the check when changing Fedora releases or repository definitions.
 
+Remmina includes built-in SSH and SFTP support. The image explicitly installs the Fedora RDP, VNC (including incoming VNC), SPICE, X2Go and Secret Service plugins. The WWW plugin (`remmina-plugins-www`) is not explicitly installed.
+
 Open Remmina with `GDK_BACKEND=x11 remmina` for X2Go sessions under KDE Wayland. This runs Remmina through XWayland. Fedora's Remmina Secret plugin provides keyring-backed credential storage. The build checks PyHoca's feature probe and applies a PyHoca-only warning workaround when Fedora's Python packages emit syntax warnings that break X2Go discovery.
 
 ## Private test image
