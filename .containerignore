@@ -1,0 +1,7 @@
+.git
+cosign.key
+_build_*
+_build-*
+output
+*_chunkah_*
+*_rpm-ostree_*
