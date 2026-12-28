@@ -153,7 +153,8 @@ following systemd OS update timers:
 - `rpm-ostreed-automatic.timer`
 
 It checks the corresponding update services and `uupd-manual.service`, refuses
-to interrupt running updates, and disables and stops the applicable timers.
+to interrupt running or transitioning updates, and disables and stops the applicable timers.
+A failed service with no remaining systemd-tracked main or control process does not prevent recovery; its failure status is left intact for diagnosis.
 Absent or masked timers are preserved.
 
 The original settings are saved in the root-only file
