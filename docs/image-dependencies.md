@@ -11,6 +11,10 @@ Use pull requests targeting `test-image` for image dependency updates. Keep auto
 
 The repository-local Renovate workflow proposes updates against `test-image`. Follow the [common maintenance guide](https://github.com/WayneSherman/aurora-dx-nix-design/blob/main/operations/renovate-maintenance.md) for owner provisioning, credential handling, dry-run, live operation and scheduling. The weekly live run is scheduled for Tuesday at 12:15 UTC (4:15 AM PST or 5:15 AM PDT). Manual dispatch defaults to a full dry-run.
 
+## Pull-request verification
+
+The existing Nix test definitions workflow validates the combined PR/target source with read-only repository access and no publication credentials. It runs Just and shell lint, Python bootstrap compilation, bootstrap reliability regression checks and Nix fixture evaluation. Changes to the Chunkah pin, Renovate workflow/configuration or validation definitions trigger exact publisher-signature verification; the signed Renovate runtime checks the repository configuration in a network-isolated container and exercises its native failure exit status without authentication. Changed private RPM installer or key declarations trigger download, isolated-keyring signature and identity verification and package metadata inspection using the installers' `--verify-only` mode. No package installation or vendor scriptlets run in PR verification. Unchanged dependency inputs skip their corresponding extra checks. The normal signed private candidate build and targeted runtime acceptance remain separate.
+
 ## Disabled tools
 
 The disk-image workflow and local disk generation and VM recipes are reserved for the installation-media project. Renovate skips the disabled disk workflow until that project takes over dependency maintenance. Before enabling them, pin and authenticate the tool images, verify the OS image by signed immutable digest, and validate dependency updates and media generation. The local execution guards cover the container-loading and rebuild helpers as well as the VM launch recipes.

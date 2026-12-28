@@ -2,6 +2,13 @@
 
 set -euo pipefail
 
+verify_only=false
+case "${1:-}" in
+    "") (( $# == 0 )) || exit 2 ;;
+    --verify-only) (( $# == 1 )) || exit 2; verify_only=true ;;
+    *) printf 'Usage: %s [--verify-only]\n' "$0" >&2; exit 2 ;;
+esac
+
 workdir=$(mktemp -d)
 trap 'rm -rf -- "$workdir"' EXIT
 mkdir -m 0700 "$workdir/gpg"
@@ -35,6 +42,14 @@ verified_rpm() {
         printf 'Unexpected RPM identity or version for %s: %s %s\n' "$package" "$identity" "$version" >&2
         return 1
     fi
+    if $verify_only; then
+        printf 'Verified %s %s; updater and payload metadata (no install):\n' "$identity" "$version"
+        rpm -qpl "$rpm_file" | awk '
+            /^\/(etc|usr\/lib)\/(yum.repos.d|cron[^/]*|systemd\/system)\// ||
+            /^\/var\/opt\// || /^\/etc\/default\// || /^\/opt\/(google\/chrome|[^/]+)\/?$/ || /^\/usr\/bin\// {print}
+        '
+        rpm -qp --scripts "$rpm_file"
+    fi
     verified_versions["$package"]="$version.x86_64"
     local checksum
     checksum=$(sha256sum "$rpm_file")
@@ -61,6 +76,11 @@ verified_rpm zoom \
     'https://zoom.us/linux/download/pubkey?version=6-7-5' \
     84C365D6CC9A4886CA926BCC4F2197399706AC24 "$zoom_version"
 
+# PR checks authenticate and inspect downloads without installing packages or running scriptlets.
+if $verify_only; then
+    exit 0
+fi
+
 # RPM installs through the base image's /opt symlink before payload relocation.
 if [[ -L /opt && $(realpath -m /opt) == /var/opt ]]; then
     mkdir -p /var/opt
@@ -79,6 +99,14 @@ dnf5 --repo=fedora,updates,updates-archive --setopt='*.pkg_gpgcheck=1' \
 dnf5 history info last
 
 rm -f /etc/cron.daily/google-chrome
+[[ ! -e /etc/cron.daily/google-chrome && ! -L /etc/cron.daily/google-chrome ]]
+# A disabled inherited vendor repository is harmless; an enabled one is not.
+enabled_repos=$(dnf5 repo list --enabled)
+if grep -Eiq '^[[:space:]]*(google-chrome|scootersoftware|bcompare)[^[:space:]]*[[:space:]]' <<<"$enabled_repos"; then
+    printf 'An image-managed vendor RPM repository is enabled.\n' >&2
+    exit 1
+fi
+printf 'PASS: Chrome cron updater absent and Chrome/Beyond Compare repositories not enabled.\n'
 
 # Preserve the vendors' /opt paths on bootc deployments with /opt in /var.
 # tmpfiles creates only missing links, leaving any pre-existing local payload alone.
@@ -94,6 +122,13 @@ L /var/opt/zoom - - - - /usr/lib/opt/zoom
 EOF
     test -x /usr/lib/opt/google/chrome/google-chrome
     test -x /usr/lib/opt/zoom/ZoomLauncher
+    for payload in /var/opt/google/chrome /var/opt/zoom; do
+        if [[ -e "$payload" || -L "$payload" ]]; then
+            printf 'Persistent vendor payload remains at %s.\n' "$payload" >&2
+            exit 1
+        fi
+    done
+    printf 'PASS: Chrome and Zoom payloads are image-backed, not stored in /var/opt.\n'
 elif [[ -d /opt && ! -L /opt ]]; then
     test -x /usr/bin/google-chrome-stable
     test -x /usr/bin/zoom
@@ -107,6 +142,7 @@ for package in google-chrome-stable bcompare zoom; do
 done
 rpm -q google-chrome-stable bcompare zoom
 test -x /usr/bin/bcompare
+[[ $(realpath /usr/bin/bcompare) == /usr/* ]]
 test -f /usr/share/applications/google-chrome.desktop
 test -f /usr/share/applications/bcompare.desktop
 test -f /usr/share/applications/Zoom.desktop
