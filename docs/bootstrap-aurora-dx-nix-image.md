@@ -25,8 +25,10 @@ helper=/usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-image.py
 ```
 
 On stock Aurora or an older image, use the [README's initial trust bootstrap
-snippet](../README.md#bootstrap-initial-image-trust) to download, verify the
-public key, and run the helper. The executable and verified public key remain
+snippet](../README.md#bootstrap-initial-image-trust) to download and verify both
+the standalone helper and public key against the recorded SHA-256 checksums
+before running the helper with administrative authorization. The verified
+executable and public key remain
 in your home directory. Select the retained standalone helper:
 
 ```bash
@@ -38,9 +40,13 @@ complete initial transition. If using the subcommands separately, establish that
 persistent suspension before trust preparation and restore the saved settings
 only after validating the booted image and effective trust.
 
-Use only the trusted owner-controlled repository. Do not proceed if a download
-fails. The helper checks the public key against the approved SHA-256 checksum
-during `install-trust`; see the README for the separate checksum verification.
+Use only the trusted owner-controlled repository. Stop if either download or
+checksum verification fails; obtain the matching reviewed instructions rather
+than bypassing verification. The helper also checks the public key against the
+approved SHA-256 checksum during `install-trust`. The initial trust boundary is
+the owner-controlled account and repositories; the standalone checksum is not
+a separate trust anchor. Routine signed image updates require no manually
+maintained image digest pin.
 
 The examples below use the selected path in `$helper`. Set it again after a
 reboot or when opening a new terminal. Python 3 and the native Aurora system
