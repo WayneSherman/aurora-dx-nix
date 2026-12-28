@@ -226,12 +226,19 @@ def read_timers():
 
 
 def check_update_services():
-    # Require all systemd OS update services to be inactive before proceeding.
+    # Failed services can be stopped. Preserve their diagnostics, but reject running
+    # or transitioning services and any remaining systemd-tracked service processes.
     for service in SERVICES:
-        state = run("systemctl", "show", "-p", "ActiveState", "--value", service,
-                    capture=True).stdout.strip()
-        if state != "inactive":
-            raise Error(f"Update service {service} is {state!r}. Wait for it to finish safely and retry.")
+        output = run("systemctl", "show", "--all", "-p", "ActiveState", "-p", "MainPID",
+                     "-p", "ControlPID", service, capture=True).stdout
+        fields = dict(line.split("=", 1) for line in output.splitlines() if line)
+        state = fields.get("ActiveState")
+        if (state not in ("inactive", "failed") or fields.get("MainPID") != "0"
+                or fields.get("ControlPID") != "0"):
+            raise Error(f"Update service {service} is not confirmed stopped ({state!r}). "
+                        "Wait for it to finish safely and retry.")
+        if state == "failed":
+            notice(f"Update service {service} is failed but stopped. Review its failure with systemctl status.")
 
 
 def suspended(states):

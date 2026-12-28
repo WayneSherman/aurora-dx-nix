@@ -41,7 +41,7 @@ below.
   helper=bootstrap-aurora-dx-nix-image.py
   curl -fsSL "$base/system_files/usr/libexec/aurora-dx-nix/$helper" -o "$helper"
   curl -fsSL "$base/cosign.pub" -o cosign.pub
-  echo '6b2dcd17dfa21a49e89cfc32f19aee67f82f96da7e4b4d805a803c2dcec21dc9  bootstrap-aurora-dx-nix-image.py' | sha256sum -c -
+  echo '93f50326c9b7361e9ae8085a1043625480a4f33f0e059c1a60cfbdc1fb2dc023  bootstrap-aurora-dx-nix-image.py' | sha256sum -c -
   echo '82821fabf0ae6b3e21ede45e0bdf5ebd80c60d666c0fb0bb41a5f990efc329ed  cosign.pub' | sha256sum -c -
   chmod 700 "$helper"
   sudo -H "$HOME/$helper" disable-updates
