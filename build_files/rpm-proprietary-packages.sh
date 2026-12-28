@@ -46,7 +46,7 @@ verified_rpm() {
         printf 'Verified %s %s; updater and payload metadata (no install):\n' "$identity" "$version"
         rpm -qpl "$rpm_file" | awk '
             /^\/(etc|usr\/lib)\/(yum.repos.d|cron[^/]*|systemd\/system)\// ||
-            /^\/etc\/default\// || /^\/opt\/[^/]+\/?$/ || /^\/usr\/bin\// {print}
+            /^\/var\/opt\// || /^\/etc\/default\// || /^\/opt\/(google\/chrome|[^/]+)\/?$/ || /^\/usr\/bin\// {print}
         '
         rpm -qp --scripts "$rpm_file"
     fi
@@ -99,6 +99,14 @@ dnf5 --repo=fedora,updates,updates-archive --setopt='*.pkg_gpgcheck=1' \
 dnf5 history info last
 
 rm -f /etc/cron.daily/google-chrome
+[[ ! -e /etc/cron.daily/google-chrome && ! -L /etc/cron.daily/google-chrome ]]
+# A disabled inherited vendor repository is harmless; an enabled one is not.
+enabled_repos=$(dnf5 repo list --enabled)
+if grep -Eiq '^[[:space:]]*(google-chrome|scootersoftware|bcompare)[^[:space:]]*[[:space:]]' <<<"$enabled_repos"; then
+    printf 'An image-managed vendor RPM repository is enabled.\n' >&2
+    exit 1
+fi
+printf 'PASS: Chrome cron updater absent and Chrome/Beyond Compare repositories not enabled.\n'
 
 # Preserve the vendors' /opt paths on bootc deployments with /opt in /var.
 # tmpfiles creates only missing links, leaving any pre-existing local payload alone.
@@ -114,6 +122,13 @@ L /var/opt/zoom - - - - /usr/lib/opt/zoom
 EOF
     test -x /usr/lib/opt/google/chrome/google-chrome
     test -x /usr/lib/opt/zoom/ZoomLauncher
+    for payload in /var/opt/google/chrome /var/opt/zoom; do
+        if [[ -e "$payload" || -L "$payload" ]]; then
+            printf 'Persistent vendor payload remains at %s.\n' "$payload" >&2
+            exit 1
+        fi
+    done
+    printf 'PASS: Chrome and Zoom payloads are image-backed, not stored in /var/opt.\n'
 elif [[ -d /opt && ! -L /opt ]]; then
     test -x /usr/bin/google-chrome-stable
     test -x /usr/bin/zoom
@@ -127,6 +142,7 @@ for package in google-chrome-stable bcompare zoom; do
 done
 rpm -q google-chrome-stable bcompare zoom
 test -x /usr/bin/bcompare
+[[ $(realpath /usr/bin/bcompare) == /usr/* ]]
 test -f /usr/share/applications/google-chrome.desktop
 test -f /usr/share/applications/bcompare.desktop
 test -f /usr/share/applications/Zoom.desktop
