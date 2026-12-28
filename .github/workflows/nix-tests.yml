@@ -40,7 +40,7 @@ jobs:
       - name: Install validation tools
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y nix-bin shellcheck
+          sudo apt-get install --no-install-recommends -y nix-bin shellcheck python3-yaml python3-json5 rpm
           nix --version
 
       - name: Check Justfile and shell scripts
@@ -48,6 +48,14 @@ jobs:
           just check
           just lint
           bash -n tests/nix/vm-checks.sh
+          python3 -m py_compile system_files/usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-image.py
+          python3 tests/bootstrap/reliability-checks.py
+
+      - name: Check changed dependency inputs
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || '' }}
+        run: bash tests/dependencies/verify.sh "$BASE"
 
       - name: Fetch and evaluate the committed fixture
         working-directory: tests/nix

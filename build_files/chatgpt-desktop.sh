@@ -2,6 +2,13 @@
 
 set -euo pipefail
 
+verify_only=false
+case "${1:-}" in
+    "") (( $# == 0 )) || exit 2 ;;
+    --verify-only) (( $# == 1 )) || exit 2; verify_only=true ;;
+    *) printf 'Usage: %s [--verify-only]\n' "$0" >&2; exit 2 ;;
+esac
+
 version=26.1120.50957-1.x86_64
 workdir=$(mktemp -d)
 trap 'rm -rf -- "$workdir"' EXIT
@@ -25,6 +32,17 @@ identity=$(rpm -qp --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}' "$rpm_file" 2>/d
 if [[ "$identity" != "chatgpt $version" ]]; then
     printf 'Unexpected ChatGPT Desktop RPM identity: %s\n' "$identity" >&2
     exit 1
+fi
+
+# PR checks authenticate and inspect the RPM without installing it.
+if $verify_only; then
+    printf 'Verified %s; updater and payload metadata (no install):\n' "$identity"
+    rpm -qpl "$rpm_file" | awk '
+        /^\/(etc|usr\/lib)\/(yum.repos.d|cron[^/]*|systemd\/system)\// ||
+        /^\/etc\/default\// || /^\/opt\/[^/]+\/?$/ || /^\/usr\/bin\// {print}
+    '
+    rpm -qp --scripts "$rpm_file"
+    exit 0
 fi
 
 checksum=$(sha256sum "$rpm_file")

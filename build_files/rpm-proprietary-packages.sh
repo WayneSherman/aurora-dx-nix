@@ -2,6 +2,13 @@
 
 set -euo pipefail
 
+verify_only=false
+case "${1:-}" in
+    "") (( $# == 0 )) || exit 2 ;;
+    --verify-only) (( $# == 1 )) || exit 2; verify_only=true ;;
+    *) printf 'Usage: %s [--verify-only]\n' "$0" >&2; exit 2 ;;
+esac
+
 workdir=$(mktemp -d)
 trap 'rm -rf -- "$workdir"' EXIT
 mkdir -m 0700 "$workdir/gpg"
@@ -35,6 +42,14 @@ verified_rpm() {
         printf 'Unexpected RPM identity or version for %s: %s %s\n' "$package" "$identity" "$version" >&2
         return 1
     fi
+    if $verify_only; then
+        printf 'Verified %s %s; updater and payload metadata (no install):\n' "$identity" "$version"
+        rpm -qpl "$rpm_file" | awk '
+            /^\/(etc|usr\/lib)\/(yum.repos.d|cron[^/]*|systemd\/system)\// ||
+            /^\/etc\/default\// || /^\/opt\/[^/]+\/?$/ || /^\/usr\/bin\// {print}
+        '
+        rpm -qp --scripts "$rpm_file"
+    fi
     verified_versions["$package"]="$version.x86_64"
     local checksum
     checksum=$(sha256sum "$rpm_file")
@@ -60,6 +75,11 @@ verified_rpm zoom \
     "https://cdn.zoom.us/prod/${zoom_version%-*}/zoom_x86_64.rpm" \
     'https://zoom.us/linux/download/pubkey?version=6-7-5' \
     84C365D6CC9A4886CA926BCC4F2197399706AC24 "$zoom_version"
+
+# PR checks authenticate and inspect downloads without installing packages or running scriptlets.
+if $verify_only; then
+    exit 0
+fi
 
 # RPM installs through the base image's /opt symlink before payload relocation.
 if [[ -L /opt && $(realpath -m /opt) == /var/opt ]]; then
