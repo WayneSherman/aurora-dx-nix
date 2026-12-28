@@ -49,6 +49,7 @@ assert steps[run]["with"]["mount-docker-socket"] == "false"
 assert steps[run]["with"]["renovate-image"] == "${{ env.BOT_IMAGE }}"
 env = steps[run]["env"]
 assert json.loads(env["RENOVATE_FORCE"]) == {"automerge": False}
+assert env["RENOVATE_EXIT_CODE_FOR_ERRORS"] == "true"
 assert "inputs.mode != 'live'" in env["RENOVATE_DRY_RUN"] and "'full'" in env["RENOVATE_DRY_RUN"]
 assert json.loads(env["RENOVATE_REPOSITORIES"]) == ["WayneSherman/aurora-dx-nix"]
 assert env["RENOVATE_REQUIRE_CONFIG"] == "required" and env["RENOVATE_ONBOARDING"] == "false"
