@@ -10,6 +10,9 @@ changed() {
         .github/workflows/nix-tests.yml tests/dependencies/
 }
 
+# Validate all workflow definitions on every run, including unchanged files.
+/usr/bin/python3 tests/dependencies/workflow-pins.py
+
 if changed Justfile; then
     mapfile -t refs < <(sed -n 's/^[[:space:]]*CHUNKAH_IMAGE="\([^"]*\)"$/\1/p' Justfile)
     [[ ${#refs[@]} == 1 && "${refs[0]}" =~ ^quay[.]io/coreos/chunkah:v[0-9]+[.][0-9]+[.][0-9]+@sha256:[0-9a-f]{64}$ ]]
