@@ -79,3 +79,4 @@ jobs:
           RENOVATE_ONBOARDING: 'false'
           RENOVATE_FORCE: '{"automerge":false}'
           RENOVATE_PLATFORM_COMMIT: enabled
+          RENOVATE_EXIT_CODE_FOR_ERRORS: 'true'

@@ -55,6 +55,11 @@ warn_legacy_image_trust
 exec {lock_fd}<"$HOME"
 flock -n "$lock_fd" || fail 'Another workstation bootstrap is running.'
 
+# Keep the lock in this supervising shell only. A browser or other long-lived
+# child must not inherit it. On interruption, wait for the foreground worker.
+trap 'exit 130' INT
+trap 'exit 143' TERM
+(
 alias_name=github-workstation
 repository=WayneSherman/aurora-dx-nix-workstation
 origin="ssh://git@$alias_name/$repository.git"
@@ -310,3 +315,4 @@ else
             ;;
     esac
 fi
+) {lock_fd}<&-

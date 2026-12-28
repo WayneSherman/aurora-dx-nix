@@ -458,7 +458,7 @@ lint:
         exit 1
     fi
     # Run shellcheck on all Bash scripts
-    find . -iname "*.sh" -type f -exec shellcheck "{}" ';'
+    find . -type f \( -iname "*.sh" -o -path "./system_files/usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-workstation" \) -exec shellcheck {} +
 
 # Runs shfmt on all Bash scripts
 format:
@@ -470,4 +470,4 @@ format:
         exit 1
     fi
     # Run shfmt on all Bash scripts
-    find . -iname "*.sh" -type f -exec shfmt --write "{}" ';'
+    find . -type f \( -iname "*.sh" -o -path "./system_files/usr/libexec/aurora-dx-nix/bootstrap-aurora-dx-nix-workstation" \) -exec shfmt --write {} +
