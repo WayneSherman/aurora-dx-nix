@@ -102,11 +102,11 @@ rm -f /etc/cron.daily/google-chrome
 [[ ! -e /etc/cron.daily/google-chrome && ! -L /etc/cron.daily/google-chrome ]]
 # A disabled inherited vendor repository is harmless; an enabled one is not.
 enabled_repos=$(dnf5 repo list --enabled)
-if grep -Eiq '^[[:space:]]*(google-chrome|scootersoftware|bcompare)[^[:space:]]*[[:space:]]' <<<"$enabled_repos"; then
+if grep -Eiq '^[[:space:]]*(google-chrome|scootersoftware|bcompare|zoom)[^[:space:]]*[[:space:]]' <<<"$enabled_repos"; then
     printf 'An image-managed vendor RPM repository is enabled.\n' >&2
     exit 1
 fi
-printf 'PASS: Chrome cron updater absent and Chrome/Beyond Compare repositories not enabled.\n'
+printf 'PASS: Chrome cron updater absent and Chrome/Beyond Compare/Zoom repositories not enabled.\n'
 
 # Preserve the vendors' /opt paths on bootc deployments with /opt in /var.
 # tmpfiles creates only missing links, leaving any pre-existing local payload alone.
