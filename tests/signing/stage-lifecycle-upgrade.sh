@@ -12,7 +12,7 @@ before=$1
 expected=$2
 tag=$3
 [[ "$before" =~ ^sha256:[0-9a-f]{64}$ && "$expected" =~ ^sha256:[0-9a-f]{64}$ ]]
-[[ "$before" != "$expected" && "$tag" =~ ^test-[0-9]{8}-[0-9a-f]{40}$ ]]
+[[ "$before" != "$expected" && "$tag" =~ ^test-([0-9]{8}-)?[0-9a-f]{40}$ ]]
 source_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 image=ghcr.io/waynesherman/aurora-dx-nix-test
 authfile=/etc/ostree/auth.json

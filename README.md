@@ -24,7 +24,7 @@ backups and recovery credentials available. Allow any running OS update to
 finish before proceeding.
 
 The following commands download the image helper and approved public key from
-the owner-controlled repository, verify the key's SHA-256 checksum, suspend
+the owner-controlled repository, verify both SHA-256 checksums, suspend
 automatic OS updates, and install initial signature verification. Run the block
 as your regular desktop user, not as root.
 
@@ -41,6 +41,7 @@ below.
   helper=bootstrap-aurora-dx-nix-image.py
   curl -fsSL "$base/system_files/usr/libexec/aurora-dx-nix/$helper" -o "$helper"
   curl -fsSL "$base/cosign.pub" -o cosign.pub
+  echo '93f50326c9b7361e9ae8085a1043625480a4f33f0e059c1a60cfbdc1fb2dc023  bootstrap-aurora-dx-nix-image.py' | sha256sum -c -
   echo '82821fabf0ae6b3e21ede45e0bdf5ebd80c60d666c0fb0bb41a5f990efc329ed  cosign.pub' | sha256sum -c -
   chmod 700 "$helper"
   sudo -H "$HOME/$helper" disable-updates
@@ -49,8 +50,9 @@ below.
 ```
 
 The helper and public key remain in your home directory. The downloads
-overwrite any existing copies. Stop and resolve any failure before switching
-images. Keep automatic OS updates suspended until the new image and effective
+overwrite any existing copies. If either checksum fails, stop and obtain the
+current matching bootstrap instructions; do not bypass verification. Resolve
+any other failure before switching images. Keep automatic OS updates suspended until the new image and effective
 signature verification have been validated.
 
 ## Switch the OS image
