@@ -5,7 +5,7 @@ COPY system_files /system_files
 COPY cosign.pub /cosign.pub
 
 # Base Image
-FROM ghcr.io/ublue-os/aurora-dx:stable@sha256:1b05ef29d9e25aa6d40802de0375ff7d7ae202f0ea645b0aed11bfec2ad88109
+FROM ghcr.io/ublue-os/aurora-dx:stable@sha256:f85a94dbaf94f463a486be73abac6a8d51747f53f4efef4f6094bf1ded98d786
 ## Other possible base images include:
 # FROM ghcr.io/ublue-os/bazzite:testing
 # FROM ghcr.io/ublue-os/aurora:stable

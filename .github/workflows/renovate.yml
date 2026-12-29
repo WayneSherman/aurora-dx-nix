@@ -33,7 +33,7 @@ jobs:
     environment: dependency-maintenance
 
     env:
-      BOT_IMAGE: docker.io/renovate/renovate:45.43.2@sha256:d07df53b6057cd53919e23d1c20938dd7d0fd35a2c557b9550ea73fafbe00346
+      BOT_IMAGE: docker.io/renovate/renovate:45.49.1@sha256:b7a5489eed2c3db651fbbd34d01595831e48e81226e1d58c8882d26d67fd0f8c
 
     steps:
       - name: Install Cosign
@@ -65,7 +65,7 @@ jobs:
           permission-statuses: write
 
       - name: Run Renovate
-        uses: renovatebot/github-action@cd01a7e29b5091242878d716318b19d554f7ee30 # v48.0.3
+        uses: renovatebot/github-action@6207c0d561960041bfbfef7521f6603c895b286a # v48.0.4
         with:
           token: ${{ steps.app-token.outputs.token }}
           renovate-image: ${{ env.BOT_IMAGE }}
